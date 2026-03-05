@@ -1,0 +1,112 @@
+import pandas as pd
+import numpy as np
+
+# --- 引用函数 (Reference) ---
+def REF(S, N=1):
+    """
+    引用若干周期前的数据
+    例如：REF(CLOSE, 1) 表示昨收
+    """
+    return S.shift(N)
+
+# --- 逻辑函数 (Logic) ---
+def IF(CONDITION, A, B):
+    """
+    条件判断
+    例如：IF(CLOSE>OPEN, 1, 0)
+    """
+    return np.where(CONDITION, A, B)
+
+def CROSS(A, B):
+    """
+    两条线交叉
+    例如：CROSS(MA5, MA10) 表示MA5上穿MA10
+    逻辑：(今天A > B) AND (昨天A <= B)
+    """
+    # 确保A和B是Series
+    A = pd.Series(A)
+    B = pd.Series(B)
+    return (A > B) & (REF(A, 1) <= REF(B, 1))
+
+def EVERY(CONDITION, N):
+    """
+    一直满足条件
+    例如：EVERY(CLOSE>OPEN, 3) 表示连续3天收阳
+    """
+    # 使用rolling sum来判断。如果N天内满足条件的次数等于N，则为True
+    return pd.Series(CONDITION).rolling(N).sum() == N
+
+def EXIST(CONDITION, N):
+    """
+    存在满足条件
+    例如：EXIST(CLOSE>OPEN, 3) 表示最近3天内有一天收阳
+    """
+    return pd.Series(CONDITION).rolling(N).sum() > 0
+
+# --- 统计函数 (Statistics) ---
+def MA(S, N):
+    """
+    简单移动平均
+    例如：MA(CLOSE, 5)
+    """
+    return pd.Series(S).rolling(N).mean()
+
+def EMA(S, N):
+    """
+    指数移动平均
+    例如：EMA(CLOSE, 12)
+    """
+    return pd.Series(S).ewm(span=N, adjust=False).mean()
+
+def SMA(S, N, M=1):
+    """
+    扩展指数移动平均 (通达信特有算法)
+    Y = (M*X + (N-M)*Y')/N
+    """
+    return pd.Series(S).ewm(alpha=M/N, adjust=False).mean()
+
+def HHV(S, N):
+    """
+    N周期内最高值
+    例如：HHV(HIGH, 10)
+    """
+    return pd.Series(S).rolling(N).max()
+
+def LLV(S, N):
+    """
+    N周期内最低值
+    例如：LLV(LOW, 10)
+    """
+    return pd.Series(S).rolling(N).min()
+
+def STD(S, N):
+    """
+    样本标准差
+    """
+    return pd.Series(S).rolling(N).std()
+
+def AVEDEV(S, N):
+    """
+    平均绝对偏差
+    """
+    return pd.Series(S).rolling(N).apply(lambda x: (np.abs(x - x.mean())).mean())
+
+def MACD(CLOSE, SHORT=12, LONG=26, MID=9):
+    """
+    MACD指标
+    返回: DIF, DEA, MACD
+    """
+    DIF = EMA(CLOSE, SHORT) - EMA(CLOSE, LONG)
+    DEA = EMA(DIF, MID)
+    MACD = (DIF - DEA) * 2
+    return DIF, DEA, MACD
+
+def KDJ(CLOSE, HIGH, LOW, N=9, M1=3, M2=3):
+    """
+    KDJ指标
+    """
+    RSV = (CLOSE - LLV(LOW, N)) / (HHV(HIGH, N) - LLV(LOW, N)) * 100
+    K = SMA(RSV, M1, 1)
+    D = SMA(K, M2, 1)
+    J = 3 * K - 2 * D
+    return K, D, J

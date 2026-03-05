@@ -1,0 +1,252 @@
+[
+  {
+    "id": 1,
+    "name": "deepseek-chat",
+    "provider": "deepseek",
+    "input_price": 0,
+    "output_price": 0,
+    "special_url": null,
+    "other_price": null,
+    "description": null
+  },
+  {
+    "id": 2,
+    "name": "deepseek-reasoner",
+    "provider": "deepseek",
+    "input_price": 0,
+    "output_price": 0,
+    "special_url": null,
+    "other_price": null,
+    "description": null
+  },
+  {
+    "id": 6,
+    "name": "x-ai/grok-code-fast-1",
+    "provider": "openrouter",
+    "input_price": 0,
+    "output_price": 0,
+    "special_url": null,
+    "other_price": null,
+    "description": null
+  },
+  {
+    "id": 7,
+    "name": "openai/gpt-4.1-mini",
+    "provider": "openrouter",
+    "input_price": 0,
+    "output_price": 0,
+    "special_url": null,
+    "other_price": null,
+    "description": null
+  },
+  {
+    "id": 8,
+    "name": "openai/gpt-5",
+    "provider": "openrouter",
+    "input_price": 0,
+    "output_price": 0,
+    "special_url": null,
+    "other_price": null,
+    "description": null
+  },
+  {
+    "id": 9,
+    "name": "google/gemini-2.5-flash-image-preview",
+    "provider": "openrouter",
+    "input_price": 0,
+    "output_price": 0,
+    "special_url": null,
+    "other_price": "image, image edition, image generation",
+    "description": null
+  },
+  {
+    "id": 10,
+    "name": "google/gemini-2.5-flash-lite",
+    "provider": "openrouter",
+    "input_price": 1.05,
+    "output_price": 0.1,
+    "special_url": null,
+    "other_price": "Gemini 2.5 Flash-Lite is a lightweight reasoning model in the Gemini 2.5 family, optimized for ultra-low latency and cost efficiency.",
+    "description": null
+  },
+  {
+    "id": 14,
+    "name": "qwen-plus",
+    "provider": "alibaba",
+    "input_price": 0,
+    "output_price": 0,
+    "special_url": null,
+    "other_price": null,
+    "description": "能力均衡，推理效果、成本和速度介于通义千问Max和通义千问Flash之间，适合中等复杂任务"
+  },
+  {
+    "id": 15,
+    "name": "qwen-flash",
+    "provider": "alibaba",
+    "input_price": 0,
+    "output_price": 0,
+    "special_url": null,
+    "other_price": null,
+    "description": "通义千问系列速度最快、成本极低的模型，适合简单任务。通义千问Flash采用灵活的阶梯定价，相比通义千问Turbo计费更合理"
+  },
+  {
+    "id": 16,
+    "name": "qwen3-omni-flash",
+    "provider": "alibaba",
+    "input_price": 0,
+    "output_price": 0,
+    "special_url": null,
+    "other_price": null,
+    "description": "Qwen-Omni 模型能够接收文本、图片、音频、视频等多种模态的组合输入，并生成文本或语音形式的回复， 提供多种拟人音色，支持多语言和方言的语音输出，可应用于文本创作、视觉识别、语音助手等场景。属于混合思考模型，支持思考模式和非思考模式，可通过 enable_thinking 参数实现两种模式的切换，默认不开启思考模式思考模式下不支持输出音频；在非思考模式下，对于模型输出的音频：\r\n\r\n支持的音色增加至 17 种，Qwen-Omni-Turbo 仅支持 4 种；\r\n\r\n支持语言增加至 10 种，Qwen-Omni-Turbo 仅支持 2 种。"
+  },
+  {
+    "id": 17,
+    "name": "qwen3-omni-flash-realtime",
+    "provider": "alibaba",
+    "input_price": 0,
+    "output_price": 0,
+    "special_url": null,
+    "other_price": null,
+    "description": "相比于通义千问Omni，支持音频的流式输入，且内置 VAD（Voice Activity Detection，语音活动检测）功能，可自动检测用户语音的开始和结束。"
+  },
+  {
+    "id": 19,
+    "name": "deepseek/deepseek-chat-v3.1:free",
+    "provider": "openrouter",
+    "input_price": 0,
+    "output_price": 0,
+    "special_url": null,
+    "other_price": null,
+    "description": "DeepSeek-V3.1 is a large hybrid reasoning model (671B parameters, 37B active) that supports both thinking and non-thinking modes via prompt templates. It extends the DeepSeek-V3 base with a two-phase long-context training process, reaching up to 128K tokens, and uses FP8 microscaling for efficient inference. Users can control the reasoning behaviour with the reasoning enabled boolean. Learn more in our docs  The model improves tool use, code generation, and reasoning efficiency, achieving performance comparable to DeepSeek-R1 on difficult benchmarks while responding more quickly. It supports structured tool calling, code agents, and search agents, making it suitable for research, coding, and agentic workflows.   It succeeds the DeepSeek V3-0324 model and performs well on a variety of tasks.\r\n\r\nby deepseek\r\n164K context\r\n$0/M input tokens\r\n$0/M output tokens"
+  },
+  {
+    "id": 20,
+    "name": "deepseek/deepseek-chat-v3.1",
+    "provider": "openrouter",
+    "input_price": 0,
+    "output_price": 0,
+    "special_url": null,
+    "other_price": null,
+    "description": "Roleplay (#1)\r\n\r\nScience (#6)\r\n\r\nAcademia (#9)\r\n\r\nTranslation (#10)\r\nDeepSeek-V3.1 is a large hybrid reasoning model (671B parameters, 37B active) that supports both thinking and non-thinking modes via prompt templates. It extends the DeepSeek-V3 base with a two-phase long-context training process, reaching up to 128K tokens, and uses FP8 microscaling for efficient inference. Users can control the reasoning behaviour with the reasoning enabled boolean. Learn more in our docs  The model improves tool use, code generation, and reasoning efficiency, achieving performance comparable to DeepSeek-R1 on difficult benchmarks while responding more quickly. It supports structured tool calling, code agents, and search agents, making it suitable for research, coding, and agentic workflows.   It succeeds the DeepSeek V3-0324 model and performs well on a variety of tasks.\r\n\r\nby deepseek\r\n164K context\r\n$0.20/M input tokens\r\n$0.80/M output tokens"
+  },
+  {
+    "id": 22,
+    "name": "x-ai/grok-4-fast",
+    "provider": "openrouter",
+    "input_price": 0,
+    "output_price": 0,
+    "special_url": null,
+    "other_price": null,
+    "description": "Legal (#1)\r\n\r\nHealth (#1)\r\n\r\nAcademia (#1)\r\n\r\nFinance (#1)\r\n\r\nScience (#1)\r\n\r\n+7 categories\r\nGrok 4 Fast is xAI's latest multimodal model with SOTA cost-efficiency and a 2M token context window. It comes in two flavors: non-reasoning and reasoning. Read more about the model on xAI's news post. Reasoning can be enabled using the reasoning enabled parameter in the API. Learn more in our docs  Prompts and completions on Grok 4 Fast Free may be used by xAI or OpenRouter to improve future models.\r\n\r\nby x-ai\r\n2M context\r\n$0.20/M input tokens\r\n$0.50/M output tokens"
+  },
+  {
+    "id": 18,
+    "name": "google/gemini-2.5-flash-preview-09-2025",
+    "provider": "openrouter",
+    "input_price": 0,
+    "output_price": 0,
+    "special_url": null,
+    "other_price": null,
+    "description": "Legal (#2)\r\n\r\nMarketing/Seo (#3)\r\n\r\nHealth (#6)\r\nGemini 2.5 Flash-Lite is a lightweight reasoning model in the Gemini 2.5 family, optimized for ultra-low latency and cost efficiency. It offers improved throughput, faster token generation, and better performance across common benchmarks compared to earlier Flash models. By default, \"thinking\" (i.e. multi-pass reasoning) is disabled to prioritize speed, but developers can enable it via the Reasoning API parameter to selectively trade off cost for intelligence.\r\n\r\nby google\r\n1.05M context\r\n$0.10/M input tokens\r\n$0.40/M output tokens"
+  },
+  {
+    "id": 21,
+    "name": "anthropic/claude-sonnet-4.5",
+    "provider": "openrouter",
+    "input_price": 0.000003,
+    "output_price": 0.000015,
+    "special_url": null,
+    "other_price": null,
+    "description": "Programming (#4)\r\n\r\nTechnology (#5)\r\nClaude Sonnet 4.5 is Anthropic’s most advanced Sonnet model to date, optimized for real-world agents and coding workflows. It delivers state-of-the-art performance on coding benchmarks such as SWE-bench Verified, with improvements across system design, code security, and specification adherence. The model is designed for extended autonomous operation, maintaining task continuity across sessions and providing fact-based progress tracking.  Sonnet 4.5 also introduces stronger agentic capabilities, including improved tool orchestration, speculative parallel execution, and more efficient context and memory management. With enhanced context tracking and awareness of token usage across tool calls, it is particularly well-suited for multi-context and long-running workflows. Use cases span software engineering, cybersecurity, financial analysis, research agents, and other domains requiring sustained reasoning and tool use.\r\n\r\nby anthropic\r\n1M context\r\n$3/M input tokens\r\n$15/M output tokens"
+  },
+  {
+    "id": 24,
+    "name": "openrouter/polaris-alpha",
+    "provider": "openrouter",
+    "input_price": 0,
+    "output_price": 0,
+    "special_url": null,
+    "other_price": "{\"pricing\":{\"prompt\":\"0\",\"completion\":\"0\",\"request\":\"0\",\"image\":\"0\",\"web_search\":\"0\",\"internal_reasoning\":\"0\"},\"architecture\":{\"modality\":\"text+image->text\",\"input_modalities\":[\"text\",\"image\"],\"output_modalities\":[\"text\"],\"tokenizer\":\"Other\",\"instruct_type\":null},\"supported_parameters\":{}}",
+    "description": "This is a cloaked model provided to the community to gather feedback. A powerful, general-purpose model that excels across real-world tasks, with standout performance in coding, tool calling, and instruction following.\n\n**Note:** All prompts and completions for this model are logged by the provider and may be used to improve the model."
+  },
+  {
+    "id": 25,
+    "name": "z-ai/glm-4.6:exacto",
+    "provider": "openrouter",
+    "input_price": 0,
+    "output_price": 0.000002,
+    "special_url": null,
+    "other_price": "{\"pricing\":{\"prompt\":\"0.00000045\",\"completion\":\"0.0000019\",\"request\":\"0\",\"image\":\"0\",\"web_search\":\"0\",\"internal_reasoning\":\"0\"},\"architecture\":{\"modality\":\"text->text\",\"input_modalities\":[\"text\"],\"output_modalities\":[\"text\"],\"tokenizer\":\"Other\",\"instruct_type\":null},\"supported_parameters\":{}}",
+    "description": "Compared with GLM-4.5, this generation brings several key improvements:\n\nLonger context window: The context window has been expanded from 128K to 200K tokens, enabling the model to handle more complex agentic tasks.\nSuperior coding performance: The model achieves higher scores on code benchmarks and demonstrates better real-world performance in applications such as Claude Code、Cline、Roo Code and Kilo Code, including improvements in generating visually polished front-end pages.\nAdvanced reasoning: GLM-4.6 shows a clear improvement in reasoning performance and supports tool use during inference, leading to stronger overall capability.\nMore capable agents: GLM-4.6 exhibits stronger performance in tool using and search-based agents, and integrates more effectively within agent frameworks.\nRefined writing: Better aligns with human preferences in style and readability, and performs more naturally in role-playing scenarios."
+  },
+  {
+    "id": 26,
+    "name": "openai/gpt-4o-2024-11-20",
+    "provider": "openrouter",
+    "input_price": 0.000003,
+    "output_price": 0.00001,
+    "special_url": null,
+    "other_price": "{\"pricing\":{\"prompt\":\"0.0000025\",\"completion\":\"0.00001\",\"request\":\"0\",\"image\":\"0.003613\",\"web_search\":\"0\",\"internal_reasoning\":\"0\",\"input_cache_read\":\"0.00000125\"},\"architecture\":{\"modality\":\"text+image->text\",\"input_modalities\":[\"text\",\"image\",\"file\"],\"output_modalities\":[\"text\"],\"tokenizer\":\"GPT\",\"instruct_type\":null},\"supported_parameters\":{}}",
+    "description": "The 2024-11-20 version of GPT-4o offers a leveled-up creative writing ability with more natural, engaging, and tailored writing to improve relevance & readability. It’s also better at working with uploaded files, providing deeper insights & more thorough responses.\n\nGPT-4o (\"o\" for \"omni\") is OpenAI's latest AI model, supporting both text and image inputs with text outputs. It maintains the intelligence level of [GPT-4 Turbo](/models/openai/gpt-4-turbo) while being twice as fast and 50% more cost-effective. GPT-4o also offers improved performance in processing non-English languages and enhanced visual capabilities."
+  },
+  {
+    "id": 27,
+    "name": "google/gemini-2.5-flash",
+    "provider": "openrouter",
+    "input_price": 0,
+    "output_price": 0.000003,
+    "special_url": null,
+    "other_price": "{\"pricing\":{\"prompt\":\"0.0000003\",\"completion\":\"0.0000025\",\"request\":\"0\",\"image\":\"0.001238\",\"web_search\":\"0\",\"internal_reasoning\":\"0\",\"input_cache_read\":\"0.00000003\",\"input_cache_write\":\"0.0000003833\"},\"architecture\":{\"modality\":\"text+image->text\",\"input_modalities\":[\"file\",\"image\",\"text\",\"audio\",\"video\"],\"output_modalities\":[\"text\"],\"tokenizer\":\"Gemini\",\"instruct_type\":null},\"supported_parameters\":{}}",
+    "description": "Gemini 2.5 Flash is Google's state-of-the-art workhorse model, specifically designed for advanced reasoning, coding, mathematics, and scientific tasks. It includes built-in \"thinking\" capabilities, enabling it to provide responses with greater accuracy and nuanced context handling. \n\nAdditionally, Gemini 2.5 Flash is configurable through the \"max tokens for reasoning\" parameter, as described in the documentation (https://openrouter.ai/docs/use-cases/reasoning-tokens#max-tokens-for-reasoning)."
+  },
+  {
+    "id": 28,
+    "name": "google/gemini-2.5-pro-preview",
+    "provider": "openrouter",
+    "input_price": 0.000001,
+    "output_price": 0.00001,
+    "special_url": null,
+    "other_price": "{\"pricing\":{\"prompt\":\"0.00000125\",\"completion\":\"0.00001\",\"request\":\"0\",\"image\":\"0.00516\",\"web_search\":\"0\",\"internal_reasoning\":\"0\",\"input_cache_read\":\"0.00000031\",\"input_cache_write\":\"0.000001625\"},\"architecture\":{\"modality\":\"text+image->text\",\"input_modalities\":[\"file\",\"image\",\"text\",\"audio\"],\"output_modalities\":[\"text\"],\"tokenizer\":\"Gemini\",\"instruct_type\":null},\"supported_parameters\":{}}",
+    "description": "Gemini 2.5 Pro is Google’s state-of-the-art AI model designed for advanced reasoning, coding, mathematics, and scientific tasks. It employs “thinking” capabilities, enabling it to reason through responses with enhanced accuracy and nuanced context handling. Gemini 2.5 Pro achieves top-tier performance on multiple benchmarks, including first-place positioning on the LMArena leaderboard, reflecting superior human-preference alignment and complex problem-solving abilities.\n"
+  },
+  {
+    "id": 29,
+    "name": "openai/gpt-5.1",
+    "provider": "openrouter",
+    "input_price": 0.00125,
+    "output_price": 0.015,
+    "special_url": null,
+    "other_price": null,
+    "description": "GPT-5.1 is the latest frontier-grade model in the GPT-5 series, offering stronger general-purpose reasoning, improved instruction adherence, and a more natural conversational style compared to GPT-5. It uses adaptive reasoning to allocate computation dynamically, responding quickly to simple queries while spending more depth on complex tasks. The model produces clearer, more grounded explanations with reduced jargon, making it easier to follow even on technical or multi-step problems.\r\nBuilt for broad task coverage, GPT-5.1 delivers consistent gains across math, coding, and structured analysis workloads, with more coherent long-form answers and improved tool-use reliability. It also features refined conversational alignment, enabling warmer, more intuitive responses without compromising precision. GPT-5.1 serves as the primary full-capability successor to GPT-5"
+  },
+  {
+    "id": 30,
+    "name": "openai/gpt-5.1-chat",
+    "provider": "openrouter",
+    "input_price": 0.00125,
+    "output_price": 0.015,
+    "special_url": null,
+    "other_price": null,
+    "description": "GPT-5.1 Chat (AKA Instant is the fast, lightweight member of the 5.1 family, optimized for low-latency chat while retaining strong general intelligence. It uses adaptive reasoning to selectively “think” on harder queries, improving accuracy on math, coding, and multi-step tasks without slowing down typical conversations. The model is warmer and more conversational by default, with better instruction following and more stable short-form reasoning. GPT-5.1 Chat is designed for high-throughput, interactive workloads where responsiveness and consistency matter more than deep deliberation."
+  },
+  {
+    "id": 32,
+    "name": "google/gemini-3-flash-preview",
+    "provider": "openrouter",
+    "input_price": 0.5,
+    "output_price": 3,
+    "special_url": null,
+    "other_price": null,
+    "description": "Gemini 3 Flash Preview is a high speed, high value thinking model designed for agentic workflows, multi turn chat, and coding assistance. It delivers near Pro level reasoning and tool use performance with substantially lower latency than larger Gemini variants, making it well suited for interactive development, long running agent loops, and collaborative coding tasks. Compared to Gemini 2.5 Flash, it provides broad quality improvements across reasoning, multimodal understanding, and reliability.\r\n\r\nThe model supports a 1M token context window and multimodal inputs including text, images, audio, video, and PDFs, with text output. It includes configurable reasoning via thinking levels (minimal, low, medium, high), structured output, tool use, and automatic context caching. Gemini 3 Flash Preview is optimized for users who want strong reasoning and agentic behavior without the cost or latency of full scale frontier models."
+  },
+  {
+    "id": 33,
+    "name": "deepseek/deepseek-v3.2",
+    "provider": "openrouter",
+    "input_price": 0.224,
+    "output_price": 0.32,
+    "special_url": null,
+    "other_price": null,
+    "description": "DeepSeek-V3.2 is a large language model designed to harmonize high computational efficiency with strong reasoning and agentic tool-use performance. It introduces DeepSeek Sparse Attention (DSA), a fine-grained sparse attention mechanism that reduces training and inference cost while preserving quality in long-context scenarios. A scalable reinforcement learning post-training framework further improves reasoning, with reported performance in the GPT-5 class, and the model has demonstrated gold-medal results on the 2025 IMO and IOI. V3.2 also uses a large-scale agentic task synthesis pipeline to better integrate reasoning into tool-use settings, boosting compliance and generalization in interactive environments.\r\n\r\nUsers can control the reasoning behaviour with the reasoning enabled boolean"
+  }
+]
