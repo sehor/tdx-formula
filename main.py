@@ -1,287 +1,444 @@
-import tkinter as tk
-from tkinter import ttk, messagebox, simpledialog
 import json
-import threading
-import requests
-import pyperclip
 import os
-from tdx_automation import TdxAutoWriter
+import sys
 
-# 配置常量
+import flet as ft
+import requests
+
+current_dir = os.path.dirname(os.path.abspath(__file__))
+if current_dir not in sys.path:
+    sys.path.append(current_dir)
+
 API_URL = "http://localhost:8003/llm/api/v1/chat/completions"
-MODEL_LIST_FILE = "provider-model_list.json"
+MODEL_LIST_FILE = os.path.join(current_dir, "provider-model_list.json")
 
-class TDXFormulaGeneratorApp:
-    def __init__(self, root):
-        self.root = root
-        self.root.title("通达信公式生成器 (MVP)")
-        self.root.geometry("600x700")
-        
-        # 数据加载
-        self.providers = set()
-        self.models_by_provider = {}
-        self.load_models()
+IMPORT_ERROR = None
 
-        # UI 初始化
-        self.setup_ui()
+try:
+    from tdx_tq.tdx_condition_builder import TDXConditionBuilder
+    from tdx_tq.tdx_executor import TDXExecutor
+    from tdx_tq.tqcenter import tq
+except ImportError:
+    try:
+        from tdx_condition_builder import TDXConditionBuilder
+        from tdx_executor import TDXExecutor
+        import tqcenter
 
-    def load_models(self):
-        """加载模型列表配置文件"""
-        try:
-            if os.path.exists(MODEL_LIST_FILE):
-                with open(MODEL_LIST_FILE, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                    for item in data:
-                        provider = item.get('provider')
-                        model_name = item.get('name')
-                        if provider and model_name:
-                            self.providers.add(provider)
-                            if provider not in self.models_by_provider:
-                                self.models_by_provider[provider] = []
-                            self.models_by_provider[provider].append(model_name)
-            else:
-                messagebox.showerror("错误", f"未找到配置文件: {MODEL_LIST_FILE}")
-        except Exception as e:
-            messagebox.showerror("错误", f"加载配置文件失败: {str(e)}")
+        tq = tqcenter.tq
+    except ImportError as ex:
+        IMPORT_ERROR = ex
+        TDXConditionBuilder = None
+        TDXExecutor = None
+        tq = None
 
-    def setup_ui(self):
-        """构建界面布局"""
-        # 主容器
-        main_frame = ttk.Frame(self.root, padding="10")
-        main_frame.pack(fill=tk.BOTH, expand=True)
 
-        # 1. 模型选择区
-        model_frame = ttk.LabelFrame(main_frame, text="模型配置", padding="5")
-        model_frame.pack(fill=tk.X, pady=5)
-        
-        ttk.Label(model_frame, text="Provider:").grid(row=0, column=0, padx=5, pady=5, sticky=tk.W)
-        self.provider_var = tk.StringVar()
-        self.provider_combo = ttk.Combobox(model_frame, textvariable=self.provider_var, state="readonly")
-        self.provider_combo['values'] = sorted(list(self.providers))
-        self.provider_combo.grid(row=0, column=1, padx=5, pady=5, sticky=tk.EW)
-        self.provider_combo.bind("<<ComboboxSelected>>", self.on_provider_change)
+class ModelConfigService:
+    def __init__(self, file_path: str):
+        self.file_path = file_path
 
-        ttk.Label(model_frame, text="Model:").grid(row=0, column=2, padx=5, pady=5, sticky=tk.W)
-        self.model_var = tk.StringVar()
-        self.model_combo = ttk.Combobox(model_frame, textvariable=self.model_var, state="readonly")
-        self.model_combo.grid(row=0, column=3, padx=5, pady=5, sticky=tk.EW)
+    def load(self) -> dict[str, list[str]]:
+        providers: dict[str, list[str]] = {}
+        if not os.path.exists(self.file_path):
+            return {"OpenAI": ["gpt-3.5-turbo"]}
+        with open(self.file_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        for item in data:
+            provider = item.get("provider")
+            model_name = item.get("name")
+            if not provider or not model_name:
+                continue
+            providers.setdefault(provider, []).append(model_name)
+        if not providers:
+            return {"OpenAI": ["gpt-3.5-turbo"]}
+        return providers
 
-        model_frame.columnconfigure(1, weight=1)
-        model_frame.columnconfigure(3, weight=1)
 
-        # 2. 策略输入区
-        input_frame = ttk.Frame(main_frame)
-        input_frame.pack(fill=tk.BOTH, expand=True, pady=5)
-        
-        ttk.Label(input_frame, text="请输入您的选股策略大白话：").pack(anchor=tk.W)
-        self.input_text = tk.Text(input_frame, height=5, wrap=tk.WORD)
-        self.input_text.pack(fill=tk.BOTH, expand=True, pady=5)
+class FormulaGeneratorService:
+    def __init__(self, api_url: str):
+        self.api_url = api_url
+        self.system_prompt = """你是一个资深的量化交易策略工程师和通达信公式专家。
+用户的输入是自然语言表述的选股策略，你必须将其翻译为标准的通达信选股公式。
 
-        # 3. 操作区
-        action_frame = ttk.Frame(main_frame)
-        action_frame.pack(fill=tk.X, pady=10)
-        
-        self.generate_btn = ttk.Button(action_frame, text="🚀 生成通达信公式", command=self.start_generation)
-        self.generate_btn.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=5, padx=(0, 5))
+要求：
+1. 使用标准的通达信函数，如 `MA`, `EMA`, `CROSS`, `REF`, `LLV`, `HHV`, `COUNT`, `EVERY` 等。
+2. 可以定义中间变量（使用 `:=` 赋值），最后一行必须是输出结果（使用 `:` 赋值或直接表达式）。
+3. 输出结果必须是一个逻辑判断（True/False，或者 1/0），表示是否选中该股票。
+4. 只输出纯公式代码，不要包含 Markdown 标记，不要包含解释性文字。
+5. 不要使用画线函数（如 DRAWICON, DRAWTEXT），只要计算逻辑。"""
 
-        self.test_btn = ttk.Button(action_frame, text="🧪 填入测试公式", command=self.fill_test_formula)
-        self.test_btn.pack(side=tk.LEFT, fill=tk.X, ipady=5)
-
-        # 4. 代码输出区
-        output_frame = ttk.Frame(main_frame)
-        output_frame.pack(fill=tk.BOTH, expand=True, pady=5)
-        
-        ttk.Label(output_frame, text="AI 生成的通达信公式：").pack(anchor=tk.W)
-        self.output_text = tk.Text(output_frame, height=10, wrap=tk.WORD, state=tk.DISABLED)
-        self.output_text.pack(fill=tk.BOTH, expand=True, pady=5)
-
-        # 5. 底部操作区
-        bottom_frame = ttk.Frame(main_frame)
-        bottom_frame.pack(fill=tk.X, pady=5)
-        
-        self.copy_btn = ttk.Button(bottom_frame, text="📋 一键复制代码", command=self.copy_code)
-        self.copy_btn.pack(side=tk.LEFT, padx=5)
-
-        self.write_btn = ttk.Button(bottom_frame, text="✍️ 自动写入通达信", command=self.write_to_tdx)
-        self.write_btn.pack(side=tk.LEFT, padx=5)
-        
-        self.status_label = ttk.Label(bottom_frame, text="就绪", foreground="gray")
-        self.status_label.pack(side=tk.LEFT, padx=10)
-
-        # 默认选择第一个 Provider（如果有）
-        if self.providers:
-            first_provider = sorted(list(self.providers))[0]
-            self.provider_combo.set(first_provider)
-            self.on_provider_change(None)
-
-    def on_provider_change(self, event):
-        """当 Provider 改变时更新 Model 列表"""
-        provider = self.provider_var.get()
-        if provider in self.models_by_provider:
-            models = self.models_by_provider[provider]
-            self.model_combo['values'] = models
-            if models:
-                self.model_combo.set(models[0])
-            else:
-                self.model_combo.set('')
-
-    def start_generation(self):
-        """开始生成任务（线程中运行）"""
-        strategy = self.input_text.get("1.0", tk.END).strip()
-        if not strategy:
-            messagebox.showwarning("提示", "请输入选股策略")
-            return
-
-        provider = self.provider_var.get()
-        model = self.model_var.get()
-        
-        if not provider or not model:
-            messagebox.showwarning("提示", "请选择 Provider 和 Model")
-            return
-
-        # 更新 UI 状态
-        self.generate_btn.config(state=tk.DISABLED)
-        self.output_text.config(state=tk.NORMAL)
-        self.output_text.delete("1.0", tk.END)
-        self.output_text.config(state=tk.DISABLED)
-        self.status_label.config(text="正在请求AI...", foreground="blue")
-
-        # 启动线程
-        threading.Thread(target=self.generate_formula, args=(strategy, provider, model), daemon=True).start()
-
-    def fill_test_formula(self):
-        """填入测试公式用于调试写入功能"""
-        test_code = "MA5:=MA(C,5);\nMA10:=MA(C,10);\nXG:CROSS(MA5,MA10);"
-        self.update_output(test_code)
-        self.update_status("已填入测试公式", "blue")
-
-    def generate_formula(self, strategy, provider, model):
-        """调用 LLM API 生成公式"""
-        system_prompt = """你是一个资深的 通达信股票软件 选股公式编写专家。
-用户的输入是自然语言表述的选股策略，你必须将其翻译为合法的通达信条件选股公式代码。
-严格遵守以下规则：
-1. 【最重要】只输出纯正的代码本身，绝不输出任何解释性文字、开场白或结束语。
-2. 不要使用 Markdown 的 ``` 符号包裹代码，直接输出纯文本。
-3. 变量赋值必须使用 `:=` 符号。
-4. 最终的选股输出条件不得包含赋值符号，通常直接写逻辑表达式，例如 `CROSS(MA(C,5), MA(C,10));`
-5. 如果用户的需求无法实现，只输出“无法生成对应的公式，请调整描述。”"""
-
+    def generate(self, strategy: str, provider: str, model: str) -> str:
         payload = {
             "provider": provider,
             "model": model,
             "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": strategy}
+                {"role": "system", "content": self.system_prompt},
+                {"role": "user", "content": strategy},
             ],
-            "temperature": 0.1,  # 降低随机性，保证代码准确性
+            "temperature": 0.1,
             "max_tokens": 1024,
-            "stream": False
+            "stream": False,
+        }
+        response = requests.post(self.api_url, json=payload, timeout=60)
+        response.raise_for_status()
+        result = response.json()
+        content = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+        formula = content.replace("```python", "").replace("```", "").strip()
+        if not formula:
+            raise ValueError("模型返回为空，未生成公式")
+        return formula
+
+
+class StrategyRunnerService:
+    def __init__(self, executor: TDXExecutor):
+        self.executor = executor
+
+    def run(self, formula: str, block_name: str, on_progress=None) -> dict:
+        stock_list = tq.get_stock_list("5")
+        if not stock_list:
+            raise RuntimeError("未获取到股票列表，请检查 TQ 连接")
+
+        total_stocks = len(stock_list)
+        all_selected: list[str] = []
+        failed_count = 0
+        batch_size = 50
+
+        if on_progress:
+            on_progress(0, total_stocks)
+
+        for i in range(0, total_stocks, batch_size):
+            batch = stock_list[i : i + batch_size]
+            results = self.executor.execute_batch(
+                stock_list=batch,
+                formula=formula,
+                period="1d",
+                count=250,
+            )
+            for res in results:
+                if res.get("success") and res.get("is_triggered"):
+                    all_selected.append(res["stock_code"])
+                elif not res.get("success"):
+                    failed_count += 1
+            if on_progress:
+                on_progress(min(i + batch_size, total_stocks), total_stocks)
+
+        if all_selected:
+            tq.send_user_block(
+                block_code=block_name,
+                stocks=all_selected,
+                show=True,
+            )
+
+        return {
+            "total": total_stocks,
+            "selected": all_selected,
+            "failed_count": failed_count,
         }
 
-        try:
-            print(f"DEBUG Payload: {json.dumps(payload, ensure_ascii=False)}")
-            response = requests.post(API_URL, json=payload, timeout=60)
-            
-            if response.status_code != 200:
-                print(f"DEBUG Error Response: {response.text}")
-                
-            response.raise_for_status()
-            result = response.json()
-            
-            content = result.get('choices', [{}])[0].get('message', {}).get('content', '')
-            if not content:
-                content = "API 返回内容为空"
-            
-            self.update_output(content)
-            self.update_status("生成成功！", "green")
 
-        except requests.exceptions.RequestException as e:
-            error_msg = f"请求失败: {str(e)}"
-            if 'response' in locals() and response is not None:
-                try:
-                    # 尝试解析 JSON 错误信息
-                    error_json = response.json()
-                    if 'detail' in error_json:
-                        error_msg += f"\n错误详情: {json.dumps(error_json['detail'], indent=2, ensure_ascii=False)}"
-                    else:
-                        error_msg += f"\n服务端响应: {json.dumps(error_json, indent=2, ensure_ascii=False)}"
-                except:
-                    # 如果不是 JSON，直接显示文本
-                    error_msg += f"\n服务端响应: {response.text}"
-            
-            print(error_msg) # 打印到控制台以便调试
-            self.update_output(error_msg)
-            self.update_status("生成失败", "red")
-        except Exception as e:
-            error_msg = f"发生错误: {str(e)}"
-            self.update_output(error_msg)
-            self.update_status("生成失败", "red")
-        finally:
-            self.root.after(0, lambda: self.generate_btn.config(state=tk.NORMAL))
+class ConditionRow:
+    def __init__(self, index, on_delete, fields, operators):
+        self.index = index
+        self.on_delete = on_delete
+        self.logic_dd = ft.Dropdown(
+            width=90,
+            options=[ft.dropdown.Option("AND"), ft.dropdown.Option("OR")],
+            value="AND",
+            label="逻辑",
+            visible=index > 0,
+        )
+        self.field_dd = ft.Dropdown(
+            expand=2,
+            options=[ft.dropdown.Option(f) for f in fields],
+            label="指标/字段",
+        )
+        self.op_dd = ft.Dropdown(
+            width=130,
+            options=[ft.dropdown.Option(o) for o in operators],
+            label="操作符",
+        )
+        self.val_tf = ft.TextField(
+            expand=2,
+            label="数值 / 对比指标",
+            hint_text="例如: 100, 5%, 或 MA60",
+        )
 
-    def update_output(self, text):
-        """更新输出区域（线程安全）"""
-        def _update():
-            self.output_text.config(state=tk.NORMAL)
-            self.output_text.delete("1.0", tk.END)
-            self.output_text.insert(tk.END, text)
-            # 生成完毕后允许用户修改，保持 state=NORMAL
-            # 如果需要只读，可以在这里设为 DISABLED，但用户要求“生成完毕后允许轻微修改”
-            pass 
-        self.root.after(0, _update)
+    def as_control(self):
+        return ft.Row(
+            controls=[
+                self.logic_dd,
+                self.field_dd,
+                self.op_dd,
+                self.val_tf,
+                ft.OutlinedButton("删除", on_click=lambda _: self.on_delete(self)),
+            ]
+        )
 
-    def update_status(self, text, color="black"):
-        """更新状态栏（线程安全）"""
-        self.root.after(0, lambda: self.status_label.config(text=text, foreground=color))
+    def get_data(self):
+        return {
+            "logic": self.logic_dd.value,
+            "field": self.field_dd.value,
+            "operator": self.op_dd.value,
+            "value": self.val_tf.value,
+        }
 
-    def copy_code(self):
-        """复制代码到剪贴板"""
-        code = self.output_text.get("1.0", tk.END).strip()
-        if code:
-            pyperclip.copy(code)
-            self.status_label.config(text="复制成功！", foreground="green")
-        else:
-            messagebox.showinfo("提示", "没有可复制的内容")
 
-    def write_to_tdx(self):
-        """写入通达信"""
-        code = self.output_text.get("1.0", tk.END).strip()
-        if not code:
-            messagebox.showwarning("提示", "请先生成公式")
+class TDXFletApp:
+    def __init__(self, page: ft.Page):
+        self.page = page
+        self.page.title = "通达信策略生成与执行器"
+        self.page.window_width = 1080
+        self.page.window_height = 860
+        self.page.padding = 16
+        self.page.scroll = ft.ScrollMode.AUTO
+
+        self.models_by_provider = ModelConfigService(MODEL_LIST_FILE).load()
+        self.generator = FormulaGeneratorService(API_URL)
+        self.builder = TDXConditionBuilder()
+        self.executor = TDXExecutor()
+        self.runner = StrategyRunnerService(self.executor)
+
+        self.condition_rows: list[ConditionRow] = []
+        self.conditions_view = ft.Column(spacing=8)
+
+        self.provider_dd = ft.Dropdown(
+            label="Provider",
+            width=260,
+            options=[ft.dropdown.Option(p) for p in sorted(self.models_by_provider.keys())],
+            on_select=self.on_provider_change,
+        )
+        self.model_dd = ft.Dropdown(label="Model", width=360)
+        self.strategy_tf = ft.TextField(
+            label="自然语言策略描述",
+            multiline=True,
+            min_lines=4,
+            max_lines=8,
+        )
+        self.formula_tf = ft.TextField(
+            label="TDX 公式（可手动修改）",
+            multiline=True,
+            min_lines=8,
+            max_lines=16,
+            text_style=ft.TextStyle(font_family="Consolas"),
+        )
+        self.block_tf = ft.TextField(label="板块名称/代码(英文)", width=260, value="AI_SELECT")
+        self.progress = ft.ProgressBar(value=0, height=8)
+        self.status_text = ft.Text("就绪", size=13)
+
+        self.condition_formula_tf = ft.TextField(
+            label="条件组合公式",
+            multiline=True,
+            min_lines=4,
+            max_lines=8,
+            read_only=True,
+            text_style=ft.TextStyle(font_family="Consolas"),
+        )
+
+        self._init_provider_and_model()
+        self._init_condition_row()
+        self._build_layout()
+
+    def _init_provider_and_model(self):
+        providers = sorted(self.models_by_provider.keys())
+        if not providers:
+            raise RuntimeError("未找到可用模型配置")
+        self.provider_dd.value = providers[0]
+        self._apply_models(self.provider_dd.value)
+
+    def _apply_models(self, provider: str):
+        models = self.models_by_provider.get(provider, [])
+        self.model_dd.options = [ft.dropdown.Option(m) for m in models]
+        self.model_dd.value = models[0] if models else None
+
+    def on_provider_change(self, _):
+        self._apply_models(self.provider_dd.value)
+        self.page.update()
+
+    def _init_condition_row(self):
+        self.add_condition(None)
+
+    def add_condition(self, _):
+        row = ConditionRow(
+            index=len(self.condition_rows),
+            on_delete=self.delete_condition,
+            fields=self.builder.get_available_fields(),
+            operators=self.builder.get_available_operators(),
+        )
+        self.condition_rows.append(row)
+        self.conditions_view.controls.append(row.as_control())
+        self.page.update()
+
+    def delete_condition(self, row):
+        if row not in self.condition_rows:
             return
-        
-        # 获取公式名称
-        name = simpledialog.askstring("公式名称", "请输入公式名称(字母或数字):", initialvalue="AI_Formula")
-        if not name:
+        row_index = self.condition_rows.index(row)
+        self.condition_rows.remove(row)
+        self.conditions_view.controls.pop(row_index)
+        for i, item in enumerate(self.condition_rows):
+            item.index = i
+            item.logic_dd.visible = i > 0
+        if not self.condition_rows:
+            self.add_condition(None)
+            return
+        self.page.update()
+
+    def _set_status(self, text: str):
+        self.status_text.value = text
+        self.page.update()
+
+    def generate_formula_with_ai(self, _):
+        strategy = (self.strategy_tf.value or "").strip()
+        if not strategy:
+            self.page.open(ft.SnackBar(content=ft.Text("请输入选股策略")))
+            return
+        provider = self.provider_dd.value
+        model = self.model_dd.value
+        if not provider or not model:
+            self.page.open(ft.SnackBar(content=ft.Text("请选择 Provider 和 Model")))
+            return
+        self._set_status("正在请求AI生成公式...")
+        try:
+            formula = self.generator.generate(strategy, provider, model)
+            self.formula_tf.value = formula
+            self._set_status("代码生成成功")
+            self.page.open(ft.SnackBar(content=ft.Text("公式生成成功")))
+        except Exception as ex:
+            self._set_status(f"生成失败: {ex}")
+            self.page.open(ft.SnackBar(content=ft.Text(f"生成失败: {ex}")))
+        self.page.update()
+
+    def fill_test_formula(self, _):
+        self.formula_tf.value = "MA5 := MA(C, 5);\nMA10 := MA(C, 10);\nCROSS(MA5, MA10) AND V > REF(V, 1)"
+        self._set_status("已填入测试公式")
+
+    def build_formula_by_conditions(self, _):
+        data = []
+        for row in self.condition_rows:
+            row_data = row.get_data()
+            if row_data["field"] and row_data["operator"] and row_data["value"]:
+                data.append(row_data)
+        if not data:
+            self.page.open(ft.SnackBar(content=ft.Text("请至少添加一个完整条件")))
+            return
+        try:
+            formula = self.builder.build_formula(data)
+            self.condition_formula_tf.value = formula
+            self._set_status("条件公式生成成功")
+            self.page.open(ft.SnackBar(content=ft.Text("条件公式生成成功")))
+        except Exception as ex:
+            self._set_status(f"条件公式生成失败: {ex}")
+            self.page.open(ft.SnackBar(content=ft.Text(f"条件公式生成失败: {ex}")))
+        self.page.update()
+
+    def use_condition_formula(self, _):
+        formula = (self.condition_formula_tf.value or "").strip()
+        if not formula:
+            self.page.open(ft.SnackBar(content=ft.Text("请先生成条件公式")))
+            return
+        self.formula_tf.value = formula
+        self._set_status("已同步条件公式到执行区")
+        self.page.update()
+
+    def run_strategy(self, _):
+        formula = (self.formula_tf.value or "").strip()
+        if not formula:
+            self.page.open(ft.SnackBar(content=ft.Text("请先生成或输入策略公式")))
+            return
+        block_name = (self.block_tf.value or "").strip()
+        if not block_name:
+            self.page.open(ft.SnackBar(content=ft.Text("请输入板块名称")))
             return
 
-        self.status_label.config(text="正在写入通达信...", foreground="blue")
-        self.write_btn.config(state=tk.DISABLED)
-        
-        # 启动线程
-        threading.Thread(target=self._run_automation, args=(name, code), daemon=True).start()
+        def on_progress(done, total):
+            self.progress.value = 0 if total == 0 else done / total
+            self.status_text.value = f"执行中: {done}/{total}"
+            self.page.update()
 
-    def _run_automation(self, name, code):
-        """执行自动化写入逻辑"""
+        self._set_status("正在执行策略...")
         try:
-            writer = TdxAutoWriter()
-            # 可以在这里添加重试逻辑
-            success, msg = writer.write_formula(name, code)
-            
-            color = "green" if success else "red"
-            self.update_status(msg, color)
-            
-            if success:
-                self.root.after(0, lambda: messagebox.showinfo("成功", msg))
+            result = self.runner.run(formula=formula, block_name=block_name, on_progress=on_progress)
+            selected = result["selected"]
+            failed_count = result["failed_count"]
+            if selected:
+                self._set_status(f"执行完成，选出 {len(selected)} 只股票，失败 {failed_count} 只")
+                self.page.open(
+                    ft.SnackBar(
+                        content=ft.Text(f"执行完成：选出 {len(selected)} 只，已推送到 {block_name}")
+                    )
+                )
             else:
-                self.root.after(0, lambda: messagebox.showerror("失败", msg))
-        except Exception as e:
-            self.update_status(f"写入出错: {str(e)}", "red")
-            self.root.after(0, lambda: messagebox.showerror("错误", str(e)))
-        finally:
-            self.root.after(0, lambda: self.write_btn.config(state=tk.NORMAL))
+                self._set_status(f"执行完成，未选出股票，失败 {failed_count} 只")
+                self.page.open(ft.SnackBar(content=ft.Text("执行完成，未选出符合条件的股票")))
+        except Exception as ex:
+            self._set_status(f"执行失败: {ex}")
+            self.page.open(ft.SnackBar(content=ft.Text(f"执行失败: {ex}")))
+        self.page.update()
+
+    def _build_layout(self):
+        ai_view = ft.Column(
+            controls=[
+                ft.Row([self.provider_dd, self.model_dd]),
+                self.strategy_tf,
+                ft.Row(
+                    [
+                        ft.Button("生成 TDX 公式", on_click=self.generate_formula_with_ai),
+                        ft.OutlinedButton("填入测试公式", on_click=self.fill_test_formula),
+                    ]
+                ),
+                self.formula_tf,
+                ft.Row(
+                    [
+                        self.block_tf,
+                        ft.Button("运行策略并推送", on_click=self.run_strategy),
+                    ]
+                ),
+                self.progress,
+                self.status_text,
+            ],
+            spacing=12,
+        )
+
+        builder_view = ft.Column(
+            controls=[
+                ft.Text("条件组合生成", size=18, weight=ft.FontWeight.BOLD),
+                self.conditions_view,
+                ft.Row(
+                    [
+                        ft.Button("添加条件", on_click=self.add_condition),
+                        ft.Button("生成条件公式", on_click=self.build_formula_by_conditions),
+                        ft.OutlinedButton("同步到执行区", on_click=self.use_condition_formula),
+                    ]
+                ),
+                self.condition_formula_tf,
+            ],
+            spacing=12,
+        )
+
+        content = ft.Column(
+            controls=[
+                ft.Text("AI 生成与执行", size=18, weight=ft.FontWeight.BOLD),
+                ai_view,
+                ft.Divider(),
+                builder_view,
+            ],
+            spacing=14,
+        )
+
+        self.page.add(
+            ft.Text("TDX 策略工场", size=24, weight=ft.FontWeight.BOLD),
+            ft.Text("Flet 单入口版本", size=13),
+            content,
+        )
+
+
+def main(page: ft.Page):
+    if IMPORT_ERROR is not None:
+        page.add(
+            ft.Text("启动失败：依赖导入异常", color=ft.colors.RED),
+            ft.Text(str(IMPORT_ERROR), selectable=True),
+        )
+        return
+    TDXFletApp(page)
+
 
 if __name__ == "__main__":
-    root = tk.Tk()
-    app = TDXFormulaGeneratorApp(root)
-    root.mainloop()
+    ft.run(main)

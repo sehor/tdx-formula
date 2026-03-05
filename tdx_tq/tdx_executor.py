@@ -17,11 +17,18 @@ except ImportError:
     import tqcenter
     tq = tqcenter.tq
 
-# 尝试导入 MyTT
+# 尝试导入 MyTT 或本地 tdx_func
 try:
     from MyTT import *
 except ImportError:
-    print("Warning: MyTT not found. Please ensure MyTT is installed.")
+    try:
+        # 尝试从当前包导入 tdx_func
+        from .tdx_func import *
+    except ImportError:
+        try:
+            from tdx_func import *
+        except ImportError:
+            print("Warning: MyTT or tdx_func not found. Strategy functions may fail.")
 
 class TDXExecutor:
     """
@@ -38,6 +45,16 @@ class TDXExecutor:
             "EQUAL": "==", 
             # 可以根据需要添加更多替换规则
         }
+        
+        # 加载基础函数环境
+        self.base_context = {}
+        # 尝试从 globals() 中获取导入的 MyTT/tdx_func 函数
+        # 过滤掉以_开头的私有成员和模块对象
+        import types
+        for name, obj in globals().items():
+            if not name.startswith('_') and not isinstance(obj, types.ModuleType):
+                self.base_context[name] = obj
+
 
     def _fetch_data_batch(self, stock_list: List[str], period: str = '1d', count: int = 250) -> Dict[str, Dict[str, np.ndarray]]:
         """
@@ -372,6 +389,8 @@ class TDXExecutor:
                 'error': f"执行出错: {str(e)}",
                 'py_code': py_code
             }
+
+
 
 # 示例调用代码 (当作为脚本运行时)
 if __name__ == "__main__":

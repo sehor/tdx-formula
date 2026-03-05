@@ -1,3 +1,5 @@
 requests
 pyperclip
-pywinauto
+pandas
+numpy
+flet
