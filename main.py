@@ -105,7 +105,7 @@ class StrategyRunnerService:
         except Exception as ex:
             raise RuntimeError(f"TQ初始化失败: {ex}") from ex
 
-    def select_stocks(self, formula: str, on_progress=None) -> dict:
+    def select_stocks(self, formula: str, period: str = "1d", on_progress=None) -> dict:
         """执行选股并返回结果。"""
         self._initialize_tq()
 
@@ -126,7 +126,7 @@ class StrategyRunnerService:
             results = self.executor.execute_batch(
                 stock_list=batch,
                 formula=formula,
-                period="1d",
+                period=period,
                 count=250,
             )
             for res in results:
@@ -223,7 +223,7 @@ class TDXTkApp(tk.Tk):
     def __init__(self):
         """初始化 Tkinter 主窗口。"""
         super().__init__()
-        self.title("通达信策略生成与执行器")
+        self.title("选股器")
         self.geometry("1080x860")
 
         self.models_by_provider = ModelConfigService(MODEL_LIST_FILE).load()
@@ -250,16 +250,16 @@ class TDXTkApp(tk.Tk):
         root_frame = ttk.Frame(self, padding=12)
         root_frame.pack(fill=tk.BOTH, expand=True)
 
-        ttk.Label(root_frame, text="TDX 策略工场", font=("微软雅黑", 18, "bold")).pack(anchor=tk.W)
-        ttk.Label(root_frame, text="Tkinter 单入口版本").pack(anchor=tk.W, pady=(0, 8))
+        ttk.Label(root_frame, text="公式选股", font=("微软雅黑", 18, "bold")).pack(anchor=tk.W)
+        ttk.Label(root_frame, text="测试版2026-03-05").pack(anchor=tk.W, pady=(0, 8))
 
         self.notebook = ttk.Notebook(root_frame)
         self.notebook.pack(fill=tk.BOTH, expand=False, pady=(0, 10))
 
         self.ai_tab = ttk.Frame(self.notebook, padding=10)
         self.builder_tab = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(self.ai_tab, text="自然语言")
-        self.notebook.add(self.builder_tab, text="条件组合")
+        self.notebook.add(self.ai_tab, text="智能生成选股公式")
+        self.notebook.add(self.builder_tab, text="条件组合公式")
 
         self._build_ai_tab()
         self._build_builder_tab()
@@ -279,14 +279,18 @@ class TDXTkApp(tk.Tk):
         self.model_cb = ttk.Combobox(top_row, width=40, state="readonly")
         self.model_cb.pack(side=tk.LEFT, padx=(6, 0))
 
-        ttk.Label(self.ai_tab, text="自然语言策略描述").pack(anchor=tk.W)
+        ttk.Label(self.ai_tab, text="输入您的选股描述，如：涨幅大于2%，最低价大于50的股票").pack(anchor=tk.W)
         self.strategy_text = tk.Text(self.ai_tab, height=8, font=("Consolas", 11))
         self.strategy_text.pack(fill=tk.X, pady=(4, 8))
 
         btn_row = ttk.Frame(self.ai_tab)
         btn_row.pack(fill=tk.X, pady=(0, 8))
-        ttk.Button(btn_row, text="生成 TDX 公式", command=self.generate_formula_with_ai).pack(side=tk.LEFT)
-        ttk.Button(btn_row, text="填入测试公式", command=self.fill_test_formula).pack(side=tk.LEFT, padx=8)
+        ttk.Button(btn_row, text="生成通达信选股公式", command=self.generate_formula_with_ai).pack(side=tk.LEFT)
+        #ttk.Button(btn_row, text="填入测试公式", command=self.fill_test_formula).pack(side=tk.LEFT, padx=8)
+
+        ttk.Label(self.ai_tab, text="生成的通达信公式").pack(anchor=tk.W)
+        self.ai_formula_text = tk.Text(self.ai_tab, height=6, font=("Consolas", 11))
+        self.ai_formula_text.pack(fill=tk.X, pady=(4, 8))
 
     def _build_builder_tab(self):
         """构建条件组合页签。"""
@@ -296,9 +300,9 @@ class TDXTkApp(tk.Tk):
         btn_row = ttk.Frame(self.builder_tab)
         btn_row.pack(fill=tk.X, pady=(0, 8))
         ttk.Button(btn_row, text="添加条件", command=self.add_condition).pack(side=tk.LEFT)
-        ttk.Button(btn_row, text="生成条件公式", command=self.build_formula_by_conditions).pack(side=tk.LEFT, padx=8)
+        ttk.Button(btn_row, text="生成公式", command=self.build_formula_by_conditions).pack(side=tk.LEFT, padx=8)
 
-        ttk.Label(self.builder_tab, text="条件组合公式").pack(anchor=tk.W)
+        ttk.Label(self.builder_tab, text="生成的通达信公式").pack(anchor=tk.W)
         self.condition_formula_text = tk.Text(self.builder_tab, height=8, font=("Consolas", 11))
         self.condition_formula_text.pack(fill=tk.X, pady=(4, 0))
 
@@ -311,9 +315,15 @@ class TDXTkApp(tk.Tk):
 
         action_row = ttk.Frame(execution)
         action_row.pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(action_row, text="板块名称/代码(英文)").pack(side=tk.LEFT)
+
+        ttk.Label(action_row, text="周期").pack(side=tk.LEFT)
+        self.period_cb = ttk.Combobox(action_row, width=5, state="readonly", values=["1d", "1w", "1m", "5m", "15m", "30m", "60m"])
+        self.period_cb.set("1d")
+        self.period_cb.pack(side=tk.LEFT, padx=(6, 12))
+
+        ttk.Label(action_row, text="推送至自定义板块：").pack(side=tk.LEFT)
         self.block_entry = ttk.Entry(action_row, width=30)
-        self.block_entry.insert(0, "AI_SELECT")
+        self.block_entry.insert(0, "我的选股-1")
         self.block_entry.pack(side=tk.LEFT, padx=(6, 10))
         self.run_button = ttk.Button(action_row, text="进行选股", command=self.run_strategy)
         self.run_button.pack(side=tk.LEFT)
@@ -321,6 +331,12 @@ class TDXTkApp(tk.Tk):
         self.progress = ttk.Progressbar(execution, orient=tk.HORIZONTAL, mode="determinate", maximum=100)
         self.progress.pack(fill=tk.X, pady=(0, 8))
         ttk.Label(execution, textvariable=self.status_var).pack(anchor=tk.W)
+
+        push_row = ttk.Frame(execution)
+        push_row.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
+        self.push_button = ttk.Button(push_row, text="推送到通达信", command=self.push_selected_stocks)
+        self.push_button.pack(anchor=tk.W)
+        self.push_button.state(["disabled"])
 
         list_frame = ttk.LabelFrame(execution, text="选股结果", padding=8)
         list_frame.pack(fill=tk.BOTH, expand=True, pady=(10, 8))
@@ -342,12 +358,6 @@ class TDXTkApp(tk.Tk):
         tree_scroll = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=self.selected_tree.yview)
         tree_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.selected_tree.configure(yscrollcommand=tree_scroll.set)
-
-        push_row = ttk.Frame(execution)
-        push_row.pack(fill=tk.X)
-        self.push_button = ttk.Button(push_row, text="推送到通达信", command=self.push_selected_stocks)
-        self.push_button.pack(anchor=tk.W)
-        self.push_button.state(["disabled"])
 
     def _init_provider_and_model(self):
         """初始化模型下拉数据。"""
@@ -474,6 +484,16 @@ class TDXTkApp(tk.Tk):
 
     def _get_execution_formula(self) -> str:
         """读取执行区公式。"""
+        current_tab = self.notebook.select()
+        if not current_tab:
+            return self.current_formula.strip()
+        
+        # Check if current tab matches our widgets
+        if current_tab == str(self.ai_tab):
+            return self.ai_formula_text.get("1.0", tk.END).strip()
+        elif current_tab == str(self.builder_tab):
+            return self.condition_formula_text.get("1.0", tk.END).strip()
+        
         return self.current_formula.strip()
 
     def _normalize_value_with_unit(self, value: str, unit: str) -> str:
@@ -502,6 +522,8 @@ class TDXTkApp(tk.Tk):
         self._set_status("正在请求AI生成公式...")
         try:
             formula = self.generator.generate(strategy, provider, model)
+            self.ai_formula_text.delete("1.0", tk.END)
+            self.ai_formula_text.insert("1.0", formula)
             self._set_execution_formula(formula)
             self._set_status("代码生成成功")
             self._show_info("公式生成成功")
@@ -512,6 +534,8 @@ class TDXTkApp(tk.Tk):
     def fill_test_formula(self):
         """填充示例公式。"""
         formula = "MA5 := MA(C, 5);\nMA10 := MA(C, 10);\nCROSS(MA5, MA10) AND V > REF(V, 1)"
+        self.ai_formula_text.delete("1.0", tk.END)
+        self.ai_formula_text.insert("1.0", formula)
         self._set_execution_formula(formula)
         self._set_status("已填入测试公式")
 
@@ -558,6 +582,8 @@ class TDXTkApp(tk.Tk):
             self._show_error("请先生成或输入策略公式")
             return
 
+        period = self.period_cb.get().strip()
+
         self._is_running = True
         self.run_button.state(["disabled"])
         self.push_button.state(["disabled"])
@@ -566,17 +592,18 @@ class TDXTkApp(tk.Tk):
 
         worker = threading.Thread(
             target=self._run_selection_worker,
-            args=(formula,),
+            args=(formula, period),
             daemon=True,
         )
         worker.start()
         self.after(100, self._poll_worker_messages)
 
-    def _run_selection_worker(self, formula: str):
+    def _run_selection_worker(self, formula: str, period: str):
         """在线程中执行选股。"""
         try:
             result = self.runner.select_stocks(
                 formula=formula,
+                period=period,
                 on_progress=lambda done, total: self._worker_queue.put(("progress", done, total)),
             )
             self._worker_queue.put(("done", result))
