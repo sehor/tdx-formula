@@ -11,11 +11,13 @@ if current_dir not in sys.path:
     sys.path.append(current_dir)
 
 try:
-    from tqcenter import tq
+    from .tqcenter import tq
 except ImportError:
-    # 如果作为独立脚本运行且 tqcenter 在同一目录下
-    import tqcenter
-    tq = tqcenter.tq
+    try:
+        from tqcenter import tq
+    except ImportError:
+        import tqcenter
+        tq = tqcenter.tq
 
 # 尝试导入 MyTT 或本地 tdx_func
 try:

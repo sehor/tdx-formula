@@ -14,9 +14,10 @@ This project is a tool for executing stock selection strategies using Python, in
     - Triggering strategy execution.
     - Displaying progress and results.
 - **Key Methods**:
-    - `generate_code`: Calls LLM.
+    - `generate_formula_with_ai`: Calls LLM.
     - `run_strategy`: Initiates the execution thread.
-    - `_execute_task`: Orchestrates batch processing and result pushing.
+    - `_run_strategy_worker`: Executes strategy in worker thread.
+    - `_poll_worker_messages`: Handles progress and completion messages on UI thread.
 
 ### 2. Execution Layer (`tdx_tq/tdx_executor.py`)
 - **Class**: `TDXExecutor`

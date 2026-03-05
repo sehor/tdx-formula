@@ -2,4 +2,3 @@ requests
 pyperclip
 pandas
 numpy
-flet
