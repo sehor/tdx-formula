@@ -166,6 +166,7 @@ class TDXTkApp(tk.Tk):
         self._is_running = False
         self._worker_queue: queue.Queue = queue.Queue()
         self.condition_rows: list[dict] = []
+        self.current_formula = ""
         self.status_var = tk.StringVar(value="就绪")
 
         self._build_layout()
@@ -229,24 +230,21 @@ class TDXTkApp(tk.Tk):
         self.condition_formula_text = tk.Text(self.builder_tab, height=8, font=("Consolas", 11))
         self.condition_formula_text.pack(fill=tk.X, pady=(4, 0))
 
-    def _build_execution_area(self, parent):
-        """构建执行区域。"""
-        execution = ttk.LabelFrame(parent, text="策略执行", padding=10)
-        execution.pack(fill=tk.BOTH, expand=True)
-
-        ttk.Label(execution, text="TDX 公式（自动生成）").pack(anchor=tk.W)
-        self.formula_text = tk.Text(execution, height=12, font=("Consolas", 11))
-        self.formula_text.pack(fill=tk.BOTH, expand=True, pady=(4, 8))
-        self.formula_text.configure(state=tk.DISABLED)
-
-        row = ttk.Frame(execution)
-        row.pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(row, text="板块名称/代码(英文)").pack(side=tk.LEFT)
-        self.block_entry = ttk.Entry(row, width=30)
+        run_row = ttk.Frame(self.builder_tab)
+        run_row.pack(fill=tk.X, pady=(10, 0))
+        ttk.Label(run_row, text="板块名称/代码(英文)").pack(side=tk.LEFT)
+        self.block_entry = ttk.Entry(run_row, width=30)
         self.block_entry.insert(0, "AI_SELECT")
         self.block_entry.pack(side=tk.LEFT, padx=(6, 10))
-        self.run_button = ttk.Button(row, text="运行策略并推送", command=self.run_strategy)
+        self.run_button = ttk.Button(run_row, text="运行策略并推送", command=self.run_strategy)
         self.run_button.pack(side=tk.LEFT)
+
+    def _build_execution_area(self, parent):
+        """构建执行区域。"""
+        execution = ttk.LabelFrame(parent, text="运行状态", padding=10)
+        execution.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(execution, text="公式已自动生成并用于执行，请在上方点击运行。").pack(anchor=tk.W, pady=(0, 8))
 
         self.progress = ttk.Progressbar(execution, orient=tk.HORIZONTAL, mode="determinate", maximum=100)
         self.progress.pack(fill=tk.X, pady=(0, 8))
@@ -319,6 +317,7 @@ class TDXTkApp(tk.Tk):
             "value_entry": value_entry,
             "unit_cb": unit_cb,
         }
+        field_cb.bind("<<ComboboxSelected>>", lambda _event, data=row_data: self._on_field_change(data))
         delete_btn = ttk.Button(row_frame, text="删除", command=lambda: self.delete_condition(row_data))
         delete_btn.grid(row=0, column=5)
 
@@ -348,16 +347,29 @@ class TDXTkApp(tk.Tk):
         """显示错误提示。"""
         messagebox.showerror("错误", text)
 
+    def _get_suggested_unit(self, field: str) -> str:
+        """根据字段返回建议单位。"""
+        amount_fields = {"成交额", "流通市值", "总市值"}
+        percent_fields = {"换手率", "RSI(6)", "RSI(12)", "RSI(24)"}
+        if field in amount_fields:
+            return "万元"
+        if field in percent_fields:
+            return "%"
+        return "元"
+
+    def _on_field_change(self, row_data: dict):
+        """字段变化时自动设置默认单位。"""
+        field = row_data["field_cb"].get().strip()
+        unit = self._get_suggested_unit(field)
+        row_data["unit_cb"].set(unit)
+
     def _set_execution_formula(self, formula: str):
         """写入执行区公式。"""
-        self.formula_text.configure(state=tk.NORMAL)
-        self.formula_text.delete("1.0", tk.END)
-        self.formula_text.insert("1.0", formula)
-        self.formula_text.configure(state=tk.DISABLED)
+        self.current_formula = formula.strip()
 
     def _get_execution_formula(self) -> str:
         """读取执行区公式。"""
-        return self.formula_text.get("1.0", tk.END).strip()
+        return self.current_formula.strip()
 
     def _normalize_value_with_unit(self, value: str, unit: str) -> str:
         """合并数值与单位后缀。"""

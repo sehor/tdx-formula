@@ -76,7 +76,7 @@ class TDXConditionBuilder:
         return list(self.FIELD_MAP.keys())
 
     def get_available_operators(self) -> List[str]:
-        return list(self.OPERATOR_MAP.keys())
+        return ["大于", "大于等于", "小于", "小于等于", "等于", "不等于", "金叉", "死叉"]
 
     def parse_value(self, value_str: str) -> str:
         """
