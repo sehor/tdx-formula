@@ -30,15 +30,38 @@ This project is a tool for executing stock selection strategies using Python, in
     - Uses `eval` to execute the transpiled Python expression.
 
 ### 3. Data & Interface Layer (`tdx_tq/tqcenter.py`)
+- **File**: `tdx_tq/tqcenter.py`
 - **Class**: `tq`
-- **Responsibilities**:
-    - Wrapper around TDX DLLs (e.g., `GetHISDATsInStr`).
-    - `get_stock_list`: Fetches market symbols.
-    - `get_market_data`: Fetches OHLCV data.
-    - `send_user_block`: Pushes selected stocks to TDX custom blocks.
-- **Notes**:
-    - Handles DLL initialization automatically via `_auto_initialize`.
-    - Uses batch fetching where possible.
+- **Description**: The core interface for communicating with the TDX `TPythClient.dll`. It handles data retrieval, command execution, and interaction with the TDX terminal.
+- **Key Capabilities**:
+    - **Lifecycle Management**:
+        - `initialize(path)`: Sets up DLL connection.
+        - `close()` / `_auto_close()`: Resources cleanup (supports `atexit` and `weakref`).
+    - **Market Data Retrieval**:
+        - `get_market_data`: Main entry for K-line/Tick data (supports batching, adjusting factors).
+        - `get_stock_list`: Fetches all stock codes from market.
+        - `get_financial_data`: Retrieves F10/financial reports.
+        - `get_divid_factors`: Gets ex-dividend/split data.
+        - `get_market_snapshot`: Snapshots (Quote).
+        - `get_trading_calendar`: Trading dates.
+    - **Data Processing**:
+        - `price_df`: Standardizes DataFrame (index, types, filling).
+        - `_fast_format_kline_data`: Optimized parsing using `numpy`.
+        - `_calculate_forward_factors_from_dividends`: Computes adjustment factors.
+    - **TDX Interaction & Output**:
+        - `print_to_tdx`: Exports DataFrames to TDX custom panels (XML/JSON/SP generation).
+        - `send_user_block`: Pushes stocks to TDX "Custom Block" (自选股).
+        - `send_message` / `send_warn` / `send_bt_data`: Sends logs/alerts/backtest results to TDX main window.
+    - **Sector/Block Management**:
+        - `get_sector_list`, `get_user_sector`.
+        - `create_sector`, `delete_sector`, `get_stock_list_in_sector`.
+    - **Trading & Subscription** (DLL dependent):
+        - `order_stock`: Places orders.
+        - `subscribe_quote` / `subscribe_hq`: Real-time data subscription.
+- **Technical Implementation**:
+    - Uses `ctypes` to load and call `TPythClient.dll`.
+    - Implements singleton-like pattern with class methods for global access.
+    - Heavy use of `pandas` and `numpy` for high-performance data formatting.
 
 ### 4. Algorithm Library (`MyTT`)
 - A Python implementation of common technical indicators (MA, MACD, KDJ, etc.) to mimic TDX formula syntax.

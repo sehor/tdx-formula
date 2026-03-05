@@ -98,12 +98,16 @@ class StrategyRunnerService:
     def __init__(self, executor: TDXExecutor):
         self.executor = executor
 
-    def run(self, formula: str, block_name: str, on_progress=None) -> dict:
-        """执行策略并推送结果。"""
+    def _initialize_tq(self):
+        """初始化 TQ 连接。"""
         try:
             tq.initialize(__file__)
         except Exception as ex:
             raise RuntimeError(f"TQ初始化失败: {ex}") from ex
+
+    def select_stocks(self, formula: str, on_progress=None) -> dict:
+        """执行选股并返回结果。"""
+        self._initialize_tq()
 
         stock_list = tq.get_stock_list("5")
         if not stock_list:
@@ -133,21 +137,86 @@ class StrategyRunnerService:
             if on_progress:
                 on_progress(min(i + batch_size, total_stocks), total_stocks)
 
-        if all_selected:
-            tq.create_sector(block_code=block_name, block_name=block_name)
-            push_result = tq.send_user_block(
-                block_code=block_name,
-                stocks=all_selected,
-                show=True,
-            )
-            if not push_result:
-                raise RuntimeError("推送失败：TQ接口返回空结果，请检查客户端连接状态")
-
+        selected_details = self._build_selected_details(all_selected) if all_selected else []
         return {
             "total": total_stocks,
             "selected": all_selected,
+            "selected_details": selected_details,
             "failed_count": failed_count,
         }
+
+    def _build_selected_details(self, stocks: list[str]) -> list[dict]:
+        market_data = tq.get_market_data(
+            stock_list=stocks,
+            field_list=["Open", "High", "Low", "Close"],
+            period="1d",
+            count=2,
+        )
+        if not market_data:
+            raise RuntimeError("选股详情获取失败：行情数据为空")
+        details: list[dict] = []
+        for stock_code in stocks:
+            info = tq.get_stock_info(stock_code)
+            name = ""
+            for key in ["Name", "name", "StockName", "stock_name", "证券名称", "股票名称"]:
+                if isinstance(info, dict) and info.get(key):
+                    name = str(info.get(key)).strip()
+                    break
+            open_price = self._get_latest_value(market_data, "Open", stock_code)
+            high_price = self._get_latest_value(market_data, "High", stock_code)
+            low_price = self._get_latest_value(market_data, "Low", stock_code)
+            pct_change = self._calc_pct_change(market_data, stock_code)
+            details.append(
+                {
+                    "stock_code": stock_code,
+                    "name": name or "--",
+                    "open": open_price,
+                    "high": high_price,
+                    "low": low_price,
+                    "pct_change": pct_change,
+                }
+            )
+        return details
+
+    def _get_latest_value(self, market_data: dict, field: str, stock_code: str) -> float:
+        if field not in market_data:
+            raise RuntimeError(f"选股详情获取失败：缺少字段 {field}")
+        field_df = market_data[field]
+        if stock_code not in field_df.columns:
+            raise RuntimeError(f"选股详情获取失败：{stock_code} 缺少字段 {field} 数据")
+        series = field_df[stock_code].dropna().values
+        if len(series) == 0:
+            raise RuntimeError(f"选股详情获取失败：{stock_code} 的 {field} 数据为空")
+        return float(series[-1])
+
+    def _calc_pct_change(self, market_data: dict, stock_code: str) -> float:
+        if "Close" not in market_data:
+            raise RuntimeError("选股详情获取失败：缺少字段 Close")
+        close_df = market_data["Close"]
+        if stock_code not in close_df.columns:
+            raise RuntimeError(f"选股详情获取失败：{stock_code} 缺少收盘价数据")
+        series = close_df[stock_code].dropna().values
+        if len(series) < 2:
+            raise RuntimeError(f"选股详情获取失败：{stock_code} 收盘价不足两条，无法计算涨跌幅")
+        prev_close = float(series[-2])
+        latest_close = float(series[-1])
+        if prev_close == 0:
+            raise RuntimeError(f"选股详情获取失败：{stock_code} 前收盘价为0，无法计算涨跌幅")
+        return (latest_close - prev_close) / prev_close * 100
+
+    def push_to_block(self, block_name: str, stocks: list[str]):
+        """推送选股结果到通达信板块。"""
+        if not stocks:
+            raise ValueError("没有可推送的选股结果")
+        self._initialize_tq()
+        tq.create_sector(block_code=block_name, block_name=block_name)
+        push_result = tq.send_user_block(
+            block_code=block_name,
+            stocks=stocks,
+            show=True,
+        )
+        if not push_result:
+            raise RuntimeError("推送失败：TQ接口返回空结果，请检查客户端连接状态")
 
 
 class TDXTkApp(tk.Tk):
@@ -167,6 +236,9 @@ class TDXTkApp(tk.Tk):
         self._worker_queue: queue.Queue = queue.Queue()
         self.condition_rows: list[dict] = []
         self.current_formula = ""
+        self.latest_selected_stocks: list[str] = []
+        self.latest_selected_details: list[dict] = []
+        self.latest_failed_count = 0
         self.status_var = tk.StringVar(value="就绪")
 
         self._build_layout()
@@ -230,25 +302,52 @@ class TDXTkApp(tk.Tk):
         self.condition_formula_text = tk.Text(self.builder_tab, height=8, font=("Consolas", 11))
         self.condition_formula_text.pack(fill=tk.X, pady=(4, 0))
 
-        run_row = ttk.Frame(self.builder_tab)
-        run_row.pack(fill=tk.X, pady=(10, 0))
-        ttk.Label(run_row, text="板块名称/代码(英文)").pack(side=tk.LEFT)
-        self.block_entry = ttk.Entry(run_row, width=30)
-        self.block_entry.insert(0, "AI_SELECT")
-        self.block_entry.pack(side=tk.LEFT, padx=(6, 10))
-        self.run_button = ttk.Button(run_row, text="运行策略并推送", command=self.run_strategy)
-        self.run_button.pack(side=tk.LEFT)
-
     def _build_execution_area(self, parent):
         """构建执行区域。"""
         execution = ttk.LabelFrame(parent, text="运行状态", padding=10)
         execution.pack(fill=tk.BOTH, expand=True)
 
-        ttk.Label(execution, text="公式已自动生成并用于执行，请在上方点击运行。").pack(anchor=tk.W, pady=(0, 8))
+        ttk.Label(execution, text="两阶段执行：先进行选股，再推送到通达信。").pack(anchor=tk.W, pady=(0, 8))
+
+        action_row = ttk.Frame(execution)
+        action_row.pack(fill=tk.X, pady=(0, 8))
+        ttk.Label(action_row, text="板块名称/代码(英文)").pack(side=tk.LEFT)
+        self.block_entry = ttk.Entry(action_row, width=30)
+        self.block_entry.insert(0, "AI_SELECT")
+        self.block_entry.pack(side=tk.LEFT, padx=(6, 10))
+        self.run_button = ttk.Button(action_row, text="进行选股", command=self.run_strategy)
+        self.run_button.pack(side=tk.LEFT)
 
         self.progress = ttk.Progressbar(execution, orient=tk.HORIZONTAL, mode="determinate", maximum=100)
         self.progress.pack(fill=tk.X, pady=(0, 8))
         ttk.Label(execution, textvariable=self.status_var).pack(anchor=tk.W)
+
+        list_frame = ttk.LabelFrame(execution, text="选股结果", padding=8)
+        list_frame.pack(fill=tk.BOTH, expand=True, pady=(10, 8))
+        columns = ("stock_code", "name", "high", "low", "open", "pct_change")
+        self.selected_tree = ttk.Treeview(list_frame, columns=columns, show="headings", height=10)
+        self.selected_tree.heading("stock_code", text="号码")
+        self.selected_tree.heading("name", text="名称")
+        self.selected_tree.heading("high", text="最高")
+        self.selected_tree.heading("low", text="最低")
+        self.selected_tree.heading("open", text="开盘价")
+        self.selected_tree.heading("pct_change", text="涨跌幅")
+        self.selected_tree.column("stock_code", width=130, anchor=tk.CENTER)
+        self.selected_tree.column("name", width=130, anchor=tk.W)
+        self.selected_tree.column("high", width=100, anchor=tk.E)
+        self.selected_tree.column("low", width=100, anchor=tk.E)
+        self.selected_tree.column("open", width=100, anchor=tk.E)
+        self.selected_tree.column("pct_change", width=100, anchor=tk.E)
+        self.selected_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        tree_scroll = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=self.selected_tree.yview)
+        tree_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.selected_tree.configure(yscrollcommand=tree_scroll.set)
+
+        push_row = ttk.Frame(execution)
+        push_row.pack(fill=tk.X)
+        self.push_button = ttk.Button(push_row, text="推送到通达信", command=self.push_selected_stocks)
+        self.push_button.pack(anchor=tk.W)
+        self.push_button.state(["disabled"])
 
     def _init_provider_and_model(self):
         """初始化模型下拉数据。"""
@@ -366,6 +465,12 @@ class TDXTkApp(tk.Tk):
     def _set_execution_formula(self, formula: str):
         """写入执行区公式。"""
         self.current_formula = formula.strip()
+        self.latest_selected_stocks = []
+        self.latest_selected_details = []
+        self.latest_failed_count = 0
+        self._refresh_selected_list([])
+        if hasattr(self, "push_button"):
+            self.push_button.state(["disabled"])
 
     def _get_execution_formula(self) -> str:
         """读取执行区公式。"""
@@ -444,7 +549,7 @@ class TDXTkApp(tk.Tk):
             self._show_error(f"条件公式生成失败: {ex}")
 
     def run_strategy(self):
-        """启动策略执行线程。"""
+        """启动选股执行线程。"""
         if self._is_running:
             self._show_error("策略正在运行中，请稍候")
             return
@@ -452,35 +557,75 @@ class TDXTkApp(tk.Tk):
         if not formula:
             self._show_error("请先生成或输入策略公式")
             return
-        block_name = self.block_entry.get().strip()
-        if not block_name:
-            self._show_error("请输入板块名称")
-            return
 
         self._is_running = True
         self.run_button.state(["disabled"])
+        self.push_button.state(["disabled"])
         self.progress["value"] = 0
-        self._set_status("运行中...")
+        self._set_status("选股中...")
 
         worker = threading.Thread(
-            target=self._run_strategy_worker,
-            args=(formula, block_name),
+            target=self._run_selection_worker,
+            args=(formula,),
             daemon=True,
         )
         worker.start()
         self.after(100, self._poll_worker_messages)
 
-    def _run_strategy_worker(self, formula: str, block_name: str):
-        """在线程中执行策略。"""
+    def _run_selection_worker(self, formula: str):
+        """在线程中执行选股。"""
         try:
-            result = self.runner.run(
+            result = self.runner.select_stocks(
                 formula=formula,
-                block_name=block_name,
                 on_progress=lambda done, total: self._worker_queue.put(("progress", done, total)),
             )
-            self._worker_queue.put(("done", result, block_name))
+            self._worker_queue.put(("done", result))
         except Exception as ex:
             self._worker_queue.put(("error", ex))
+
+    def push_selected_stocks(self):
+        """推送选股结果到通达信。"""
+        if self._is_running:
+            self._show_error("策略正在运行中，请稍候")
+            return
+        if not self.latest_selected_stocks:
+            self._show_error("请先进行选股，且选股结果不能为空")
+            return
+        block_name = self.block_entry.get().strip()
+        if not block_name:
+            self._show_error("请输入板块名称")
+            return
+        self.run_button.state(["disabled"])
+        self.push_button.state(["disabled"])
+        self._set_status("正在推送到通达信...")
+        try:
+            self.runner.push_to_block(block_name, self.latest_selected_stocks)
+            self._set_status(f"推送成功：已推送 {len(self.latest_selected_stocks)} 只到 {block_name}")
+            self._show_info(f"推送成功：已推送 {len(self.latest_selected_stocks)} 只到 {block_name}")
+        except Exception as ex:
+            self._set_status(f"推送失败: {ex}")
+            self._show_error(f"推送失败: {ex}")
+        finally:
+            self.run_button.state(["!disabled"])
+            if self.latest_selected_stocks:
+                self.push_button.state(["!disabled"])
+
+    def _refresh_selected_list(self, rows: list[dict]):
+        for item in self.selected_tree.get_children():
+            self.selected_tree.delete(item)
+        for row in rows:
+            self.selected_tree.insert(
+                "",
+                tk.END,
+                values=(
+                    row["stock_code"],
+                    row["name"],
+                    f'{row["high"]:.2f}',
+                    f'{row["low"]:.2f}',
+                    f'{row["open"]:.2f}',
+                    f'{row["pct_change"]:.2f}%',
+                ),
+            )
 
     def _poll_worker_messages(self):
         """轮询处理线程消息。"""
@@ -496,25 +641,36 @@ class TDXTkApp(tk.Tk):
                 _, done, total = msg
                 ratio = 0 if total == 0 else int(done * 100 / total)
                 self.progress["value"] = ratio
-                self._set_status(f"运行中: {done}/{total}")
+                self._set_status(f"选股中: {done}/{total}")
             elif msg_type == "done":
-                _, result, block_name = msg
+                _, result = msg
                 selected = result["selected"]
+                selected_details = result.get("selected_details", [])
                 failed_count = result["failed_count"]
+                self.latest_selected_stocks = selected
+                self.latest_selected_details = selected_details
+                self.latest_failed_count = failed_count
+                self._refresh_selected_list(selected_details)
                 self.progress["value"] = 100
                 if selected:
-                    self._set_status(f"执行完成，选出 {len(selected)} 只股票，失败 {failed_count} 只")
-                    self._show_info(f"执行完成：选出 {len(selected)} 只，已推送到 {block_name}")
+                    self._set_status(f"选股完成：选出 {len(selected)} 只股票，失败 {failed_count} 只，可进行推送")
+                    self.push_button.state(["!disabled"])
+                    self._show_info(f"选股完成：选出 {len(selected)} 只，请点击“推送到通达信”")
                 else:
-                    self._set_status(f"执行完成，未选出股票，失败 {failed_count} 只")
-                    self._show_info("执行完成，未选出符合条件的股票")
+                    self.push_button.state(["disabled"])
+                    self._set_status(f"选股完成：未选出股票，失败 {failed_count} 只，无法推送")
+                    self._show_info("选股完成，未选出符合条件的股票，无法推送")
                 self._is_running = False
                 keep_polling = False
             elif msg_type == "error":
                 _, error = msg
                 self.progress["value"] = 0
-                self._set_status(f"执行失败: {error}")
-                self._show_error(f"执行失败: {error}")
+                self.latest_selected_stocks = []
+                self.latest_selected_details = []
+                self._refresh_selected_list([])
+                self.push_button.state(["disabled"])
+                self._set_status(f"选股失败: {error}")
+                self._show_error(f"选股失败: {error}")
                 self._is_running = False
                 keep_polling = False
 
@@ -522,6 +678,8 @@ class TDXTkApp(tk.Tk):
             self.after(100, self._poll_worker_messages)
         else:
             self.run_button.state(["!disabled"])
+            if self.latest_selected_stocks:
+                self.push_button.state(["!disabled"])
             while True:
                 try:
                     self._worker_queue.get_nowait()
