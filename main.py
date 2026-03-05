@@ -7,7 +7,10 @@ import tkinter as tk
 from tkinter import messagebox
 from tkinter import ttk
 
+import customtkinter as ctk
 import requests
+
+
 
 current_dir = os.path.dirname(os.path.abspath(__file__))
 if current_dir not in sys.path:
@@ -219,12 +222,22 @@ class StrategyRunnerService:
             raise RuntimeError("推送失败：TQ接口返回空结果，请检查客户端连接状态")
 
 
-class TDXTkApp(tk.Tk):
+class TDXTkApp(ctk.CTk):
     def __init__(self):
-        """初始化 Tkinter 主窗口。"""
+        """初始化 CustomTkinter 主窗口。"""
         super().__init__()
+        
+        # 基础设置
+        ctk.set_appearance_mode("System")
+        ctk.set_default_color_theme("blue")
+        
         self.title("选股器")
-        self.geometry("1080x860")
+        self.geometry("1100x900")
+        
+        # 字体常量
+        self.CODE_FONT = ("Consolas", 12)
+        self.UI_FONT = ("微软雅黑", 12)
+        self.HEADER_FONT = ("微软雅黑", 20, "bold")
 
         self.models_by_provider = ModelConfigService(MODEL_LIST_FILE).load()
         self.generator = FormulaGeneratorService(API_URL)
@@ -247,116 +260,133 @@ class TDXTkApp(tk.Tk):
 
     def _build_layout(self):
         """构建主界面布局。"""
-        root_frame = ttk.Frame(self, padding=12)
-        root_frame.pack(fill=tk.BOTH, expand=True)
+        # 顶部标题
+        title_label = ctk.CTkLabel(self, text="公式选股", font=self.HEADER_FONT)
+        title_label.pack(anchor="w", padx=20, pady=(20, 5))
+        
+        version_label = ctk.CTkLabel(self, text="测试版2026-03-05", text_color="gray")
+        version_label.pack(anchor="w", padx=20, pady=(0, 10))
 
-        ttk.Label(root_frame, text="公式选股", font=("微软雅黑", 18, "bold")).pack(anchor=tk.W)
-        ttk.Label(root_frame, text="测试版2026-03-05").pack(anchor=tk.W, pady=(0, 8))
-
-        self.notebook = ttk.Notebook(root_frame)
-        self.notebook.pack(fill=tk.BOTH, expand=False, pady=(0, 10))
-
-        self.ai_tab = ttk.Frame(self.notebook, padding=10)
-        self.builder_tab = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(self.ai_tab, text="智能生成选股公式")
-        self.notebook.add(self.builder_tab, text="条件组合公式")
+        # 选项卡视图 - 固定高度，避免压缩下方选股结果区域
+        self.tabview = ctk.CTkTabview(self, width=1000, height=460)
+        self.tabview.pack(fill="x", expand=False, padx=20, pady=(0, 10))
+        
+        self.ai_tab = self.tabview.add("智能生成选股公式")
+        self.builder_tab = self.tabview.add("条件组合公式")
 
         self._build_ai_tab()
         self._build_builder_tab()
-        self._build_execution_area(root_frame)
+        self._build_execution_area()
 
     def _build_ai_tab(self):
         """构建自然语言输入页签。"""
-        top_row = ttk.Frame(self.ai_tab)
-        top_row.pack(fill=tk.X, pady=(0, 8))
+        top_row = ctk.CTkFrame(self.ai_tab, fg_color="transparent")
+        top_row.pack(fill="x", pady=(0, 8))
 
-        ttk.Label(top_row, text="Provider").pack(side=tk.LEFT)
-        self.provider_cb = ttk.Combobox(top_row, width=25, state="readonly")
-        self.provider_cb.pack(side=tk.LEFT, padx=(6, 12))
-        self.provider_cb.bind("<<ComboboxSelected>>", self.on_provider_change)
+        ctk.CTkLabel(top_row, text="智能引擎", font=self.UI_FONT).pack(side="left")
+        self.provider_cb = ctk.CTkComboBox(top_row, width=200, command=self.on_provider_change)
+        self.provider_cb.pack(side="left", padx=(6, 12))
 
-        ttk.Label(top_row, text="Model").pack(side=tk.LEFT)
-        self.model_cb = ttk.Combobox(top_row, width=40, state="readonly")
-        self.model_cb.pack(side=tk.LEFT, padx=(6, 0))
+        ctk.CTkLabel(top_row, text="模型", font=self.UI_FONT).pack(side="left")
+        self.model_cb = ctk.CTkComboBox(top_row, width=300)
+        self.model_cb.pack(side="left", padx=(6, 0))
 
-        ttk.Label(self.ai_tab, text="输入您的选股描述，如：涨幅大于2%，最低价大于50的股票").pack(anchor=tk.W)
-        self.strategy_text = tk.Text(self.ai_tab, height=8, font=("Consolas", 11))
-        self.strategy_text.pack(fill=tk.X, pady=(4, 8))
+        ctk.CTkLabel(self.ai_tab, text="输入您的选股描述，如：涨幅大于2%，最低价大于50的股票", font=self.UI_FONT).pack(anchor="w", pady=(0, 5))
+        self.strategy_text = ctk.CTkTextbox(self.ai_tab, height=150, font=self.CODE_FONT)
+        self.strategy_text.pack(fill="x", pady=(0, 10))
 
-        btn_row = ttk.Frame(self.ai_tab)
-        btn_row.pack(fill=tk.X, pady=(0, 8))
-        ttk.Button(btn_row, text="生成通达信选股公式", command=self.generate_formula_with_ai).pack(side=tk.LEFT)
-        #ttk.Button(btn_row, text="填入测试公式", command=self.fill_test_formula).pack(side=tk.LEFT, padx=8)
+        btn_row = ctk.CTkFrame(self.ai_tab, fg_color="transparent")
+        btn_row.pack(fill="x", pady=(0, 10))
+        # 核心按钮使用主色调
+        ctk.CTkButton(btn_row, text="生成通达信选股公式", command=self.generate_formula_with_ai, font=self.UI_FONT, fg_color="#1f538d").pack(side="left")
 
-        ttk.Label(self.ai_tab, text="生成的通达信公式").pack(anchor=tk.W)
-        self.ai_formula_text = tk.Text(self.ai_tab, height=6, font=("Consolas", 11))
-        self.ai_formula_text.pack(fill=tk.X, pady=(4, 8))
+        ctk.CTkLabel(self.ai_tab, text="生成的通达信公式", font=self.UI_FONT).pack(anchor="w", pady=(0, 5))
+        self.ai_formula_text = ctk.CTkTextbox(self.ai_tab, height=100, font=self.CODE_FONT)
+        self.ai_formula_text.pack(fill="x", pady=(0, 8))
 
     def _build_builder_tab(self):
         """构建条件组合页签。"""
-        self.conditions_container = ttk.Frame(self.builder_tab)
-        self.conditions_container.pack(fill=tk.X, pady=(0, 8))
+        # 使用 ScrollableFrame 以支持更多条件行
+        self.conditions_container = ctk.CTkScrollableFrame(self.builder_tab, height=220, fg_color="transparent")
+        self.conditions_container.pack(fill="x", expand=True, pady=(0, 8))
 
-        btn_row = ttk.Frame(self.builder_tab)
-        btn_row.pack(fill=tk.X, pady=(0, 8))
-        ttk.Button(btn_row, text="添加条件", command=self.add_condition).pack(side=tk.LEFT)
-        ttk.Button(btn_row, text="生成公式", command=self.build_formula_by_conditions).pack(side=tk.LEFT, padx=8)
+        btn_row = ctk.CTkFrame(self.builder_tab, fg_color="transparent")
+        btn_row.pack(fill="x", pady=(0, 8))
+        ctk.CTkButton(btn_row, text="添加条件", command=self.add_condition, font=self.UI_FONT).pack(side="left")
+        ctk.CTkButton(btn_row, text="生成公式", command=self.build_formula_by_conditions, font=self.UI_FONT, fg_color="#1f538d").pack(side="left", padx=10)
 
-        ttk.Label(self.builder_tab, text="生成的通达信公式").pack(anchor=tk.W)
-        self.condition_formula_text = tk.Text(self.builder_tab, height=8, font=("Consolas", 11))
-        self.condition_formula_text.pack(fill=tk.X, pady=(4, 0))
+        ctk.CTkLabel(self.builder_tab, text="生成的通达信公式", font=self.UI_FONT).pack(anchor="w", pady=(0, 5))
+        self.condition_formula_text = ctk.CTkTextbox(self.builder_tab, height=100, font=self.CODE_FONT)
+        self.condition_formula_text.pack(fill="x", pady=(0, 0))
 
-    def _build_execution_area(self, parent):
+    def _build_execution_area(self):
         """构建执行区域。"""
-        execution = ttk.LabelFrame(parent, text="运行状态", padding=10)
-        execution.pack(fill=tk.BOTH, expand=True)
+        # 使用 Frame 模拟 LabelFrame
+        execution_frame = ctk.CTkFrame(self)
+        execution_frame.pack(fill="both", expand=True, padx=20, pady=(0, 20))
+        
+        # 标题栏
+        header = ctk.CTkLabel(execution_frame, text="运行状态", font=("微软雅黑", 14, "bold"))
+        header.pack(anchor="w", padx=10, pady=(10, 5))
 
-        ttk.Label(execution, text="两阶段执行：先进行选股，再推送到通达信。").pack(anchor=tk.W, pady=(0, 8))
+        ctk.CTkLabel(execution_frame, text="两阶段执行：先进行选股，再推送到通达信。", font=self.UI_FONT).pack(anchor="w", padx=10, pady=(0, 10))
 
-        action_row = ttk.Frame(execution)
-        action_row.pack(fill=tk.X, pady=(0, 8))
+        action_row = ctk.CTkFrame(execution_frame, fg_color="transparent")
+        action_row.pack(fill="x", padx=10, pady=(0, 10))
 
-        ttk.Label(action_row, text="周期").pack(side=tk.LEFT)
-        self.period_cb = ttk.Combobox(action_row, width=5, state="readonly", values=["1d", "1w", "1m", "5m", "15m", "30m", "60m"])
+        ctk.CTkLabel(action_row, text="周期", font=self.UI_FONT).pack(side="left")
+        self.period_cb = ctk.CTkComboBox(action_row, width=80, values=["1d", "1w", "1m", "5m", "15m", "30m", "60m"])
         self.period_cb.set("1d")
-        self.period_cb.pack(side=tk.LEFT, padx=(6, 12))
+        self.period_cb.pack(side="left", padx=(6, 12))
 
-        ttk.Label(action_row, text="推送至自定义板块：").pack(side=tk.LEFT)
-        self.block_entry = ttk.Entry(action_row, width=30)
+        ctk.CTkLabel(action_row, text="推送至自定义板块：", font=self.UI_FONT).pack(side="left")
+        self.block_entry = ctk.CTkEntry(action_row, width=200)
         self.block_entry.insert(0, "我的选股-1")
-        self.block_entry.pack(side=tk.LEFT, padx=(6, 10))
-        self.run_button = ttk.Button(action_row, text="进行选股", command=self.run_strategy)
-        self.run_button.pack(side=tk.LEFT)
+        self.block_entry.pack(side="left", padx=(6, 10))
+        
+        self.run_button = ctk.CTkButton(action_row, text="进行选股", command=self.run_strategy, font=self.UI_FONT)
+        self.run_button.pack(side="left")
 
-        self.progress = ttk.Progressbar(execution, orient=tk.HORIZONTAL, mode="determinate", maximum=100)
-        self.progress.pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(execution, textvariable=self.status_var).pack(anchor=tk.W)
+        self.progress = ctk.CTkProgressBar(execution_frame)
+        self.progress.pack(fill="x", padx=10, pady=(0, 10))
+        self.progress.set(0)
+        
+        self.status_label = ctk.CTkLabel(execution_frame, textvariable=self.status_var, font=self.UI_FONT, anchor="w")
+        self.status_label.pack(fill="x", padx=10)
 
-        push_row = ttk.Frame(execution)
-        push_row.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
-        self.push_button = ttk.Button(push_row, text="推送到通达信", command=self.push_selected_stocks)
-        self.push_button.pack(anchor=tk.W)
-        self.push_button.state(["disabled"])
+        push_row = ctk.CTkFrame(execution_frame, fg_color="transparent")
+        push_row.pack(fill="x", padx=10, pady=(5, 5))
+        # 核心按钮使用主色调 (红色或醒目色)
+        self.push_button = ctk.CTkButton(push_row, text="推送到通达信", command=self.push_selected_stocks, font=self.UI_FONT, fg_color="#d32f2f", hover_color="#c62828")
+        self.push_button.pack(anchor="w")
+        self.push_button.configure(state="disabled")
 
-        list_frame = ttk.LabelFrame(execution, text="选股结果", padding=8)
-        list_frame.pack(fill=tk.BOTH, expand=True, pady=(10, 8))
+        # 选股结果列表 (Treeview 需要放在 Frame 中)
+        list_frame = ctk.CTkFrame(execution_frame)
+        list_frame.pack(fill="both", expand=True, padx=10, pady=(5, 10))
+
+        ctk.CTkLabel(list_frame, text="选股结果", font=("微软雅黑", 12, "bold")).pack(anchor="w", padx=5, pady=5)
+
         columns = ("stock_code", "name", "high", "low", "open", "pct_change")
-        self.selected_tree = ttk.Treeview(list_frame, columns=columns, show="headings", height=10)
+        self.selected_tree = ttk.Treeview(list_frame, columns=columns, show="headings", height=20)
         self.selected_tree.heading("stock_code", text="号码")
         self.selected_tree.heading("name", text="名称")
         self.selected_tree.heading("high", text="最高")
         self.selected_tree.heading("low", text="最低")
         self.selected_tree.heading("open", text="开盘价")
         self.selected_tree.heading("pct_change", text="涨跌幅")
-        self.selected_tree.column("stock_code", width=130, anchor=tk.CENTER)
-        self.selected_tree.column("name", width=130, anchor=tk.W)
-        self.selected_tree.column("high", width=100, anchor=tk.E)
-        self.selected_tree.column("low", width=100, anchor=tk.E)
-        self.selected_tree.column("open", width=100, anchor=tk.E)
-        self.selected_tree.column("pct_change", width=100, anchor=tk.E)
-        self.selected_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        tree_scroll = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=self.selected_tree.yview)
-        tree_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        self.selected_tree.column("stock_code", width=120, anchor="center")
+        self.selected_tree.column("name", width=120, anchor="w")
+        self.selected_tree.column("high", width=90, anchor="e")
+        self.selected_tree.column("low", width=90, anchor="e")
+        self.selected_tree.column("open", width=90, anchor="e")
+        self.selected_tree.column("pct_change", width=100, anchor="e")
+        
+        self.selected_tree.pack(side="left", fill="both", expand=True, padx=5, pady=5)
+        
+        tree_scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.selected_tree.yview)
+        tree_scroll.pack(side="right", fill="y", pady=5)
         self.selected_tree.configure(yscrollcommand=tree_scroll.set)
 
     def _init_provider_and_model(self):
@@ -364,59 +394,72 @@ class TDXTkApp(tk.Tk):
         providers = sorted(self.models_by_provider.keys())
         if not providers:
             raise RuntimeError("未找到可用模型配置")
-        self.provider_cb["values"] = providers
+        self.provider_cb.configure(values=providers)
         self.provider_cb.set(providers[0])
         self._apply_models(providers[0])
 
     def _apply_models(self, provider: str):
         """根据 Provider 刷新模型列表。"""
         models = self.models_by_provider.get(provider, [])
-        self.model_cb["values"] = models
+        self.model_cb.configure(values=models)
         self.model_cb.set(models[0] if models else "")
 
     def _init_condition_row(self):
         """初始化第一行条件。"""
         self.add_condition()
 
-    def on_provider_change(self, _event):
+    def on_provider_change(self, choice):
         """处理 Provider 切换事件。"""
-        self._apply_models(self.provider_cb.get())
+        self._apply_models(choice)
 
     def _refresh_condition_rows(self):
         """刷新条件行显示状态。"""
         for i, row in enumerate(self.condition_rows):
-            row["logic_cb"].grid_remove()
-            if i > 0:
-                row["logic_cb"].grid(row=0, column=0, padx=(0, 6))
+            # 第一个条件的逻辑连接符隐藏
+            if i == 0:
+                row["logic_cb"].pack_forget() # Pack used in row
+            else:
+                # 重新显示在最左边
+                row["logic_cb"].pack(side="left", padx=(0, 6))
+                # 确保顺序正确，可能需要重新 pack 所有元素，或者初始时就 pack 只是隐藏
+                # 简单做法：所有行结构一致，第一行隐藏 logic_cb
+                pass
 
     def add_condition(self):
-        """新增条件行。"""
-        row_frame = ttk.Frame(self.conditions_container)
-        row_frame.pack(fill=tk.X, pady=3)
+        """新增条件行 (Row Strip)。"""
+        # 使用 pack 布局每行
+        row_frame = ctk.CTkFrame(self.conditions_container, fg_color="transparent")
+        row_frame.pack(fill="x", pady=5)
 
-        logic_cb = ttk.Combobox(row_frame, width=6, state="readonly", values=["AND", "OR"])
-        logic_cb.set("AND")
-        field_cb = ttk.Combobox(
+        # 逻辑连接符
+        logic_cb = ctk.CTkComboBox(row_frame, width=70, values=["并且", "或者"])
+        logic_cb.set("并且")
+        logic_cb.pack(side="left", padx=(0, 6))
+        
+        # 字段
+        field_cb = ctk.CTkComboBox(
             row_frame,
-            width=18,
-            state="readonly",
+            width=140,
             values=self.builder.get_available_fields(),
         )
-        op_cb = ttk.Combobox(
+        field_cb.pack(side="left", padx=(0, 6))
+        
+        # 运算符
+        op_cb = ctk.CTkComboBox(
             row_frame,
-            width=12,
-            state="readonly",
+            width=80,
             values=self.builder.get_available_operators(),
         )
-        value_entry = ttk.Entry(row_frame, width=24)
-        unit_cb = ttk.Combobox(row_frame, width=8, state="readonly", values=["元", "万元", "亿", "%"])
-        unit_cb.set("元")
+        op_cb.pack(side="left", padx=(0, 6))
+        
+        # 值
+        value_entry = ctk.CTkEntry(row_frame, width=100)
+        value_entry.pack(side="left", padx=(0, 6))
 
-        logic_cb.grid(row=0, column=0, padx=(0, 6))
-        field_cb.grid(row=0, column=1, padx=(0, 6), sticky=tk.EW)
-        op_cb.grid(row=0, column=2, padx=(0, 6))
-        value_entry.grid(row=0, column=3, padx=(0, 6), sticky=tk.EW)
-        unit_cb.grid(row=0, column=4, padx=(0, 6))
+        # 单位
+        unit_cb = ctk.CTkComboBox(row_frame, width=70, values=["元", "万元", "亿", "%", "手"])
+        unit_cb.set("元")
+        unit_cb.pack(side="left", padx=(0, 6))
 
         row_data = {
             "frame": row_frame,
@@ -426,23 +469,55 @@ class TDXTkApp(tk.Tk):
             "value_entry": value_entry,
             "unit_cb": unit_cb,
         }
-        field_cb.bind("<<ComboboxSelected>>", lambda _event, data=row_data: self._on_field_change(data))
-        delete_btn = ttk.Button(row_frame, text="删除", command=lambda: self.delete_condition(row_data))
-        delete_btn.grid(row=0, column=5)
+
+        # 字段联动单位
+        def on_field_selected(choice, data=row_data):
+            self._on_field_change(data)
+        field_cb.configure(command=on_field_selected)
+
+        # 运算符变化时，控制数值/单位输入框显示
+        def on_operator_changed(choice, data=row_data):
+            self._on_operator_change(data)
+        op_cb.configure(command=on_operator_changed)
+
+        # 删除按钮 [X]
+        delete_btn = ctk.CTkButton(
+            row_frame, 
+            text="X", 
+            width=30, 
+            fg_color="#ef5350", 
+            hover_color="#c62828",
+            command=lambda: self.delete_condition(row_data)
+        )
+        delete_btn.pack(side="left", padx=(6, 0))
 
         self.condition_rows.append(row_data)
-        self._refresh_condition_rows()
+
+        # 处理第一行的逻辑连接符显示
+        if len(self.condition_rows) == 1:
+            logic_cb.pack_forget()
+
+        # 初始化运算符状态（检查是否需要隐藏数值/单位）
+        self._on_operator_change(row_data)
 
     def delete_condition(self, row_data: dict):
         """删除条件行。"""
         if row_data not in self.condition_rows:
             return
+        
+        # 移除数据
         self.condition_rows.remove(row_data)
+        # 销毁界面元素
         row_data["frame"].destroy()
+        
+        # 如果删完了，加一个空的
         if not self.condition_rows:
             self.add_condition()
             return
-        self._refresh_condition_rows()
+        
+        # 如果删除的是第一行，新的第一行需要隐藏逻辑连接符
+        first_row = self.condition_rows[0]
+        first_row["logic_cb"].pack_forget()
 
     def _set_status(self, text: str):
         """更新状态栏文本。"""
@@ -460,6 +535,9 @@ class TDXTkApp(tk.Tk):
         """根据字段返回建议单位。"""
         amount_fields = {"成交额", "流通市值", "总市值"}
         percent_fields = {"换手率", "RSI(6)", "RSI(12)", "RSI(24)"}
+        volume_fields = {"成交量", "VOLUME"}
+        if field in volume_fields:
+            return "手"
         if field in amount_fields:
             return "万元"
         if field in percent_fields:
@@ -472,6 +550,17 @@ class TDXTkApp(tk.Tk):
         unit = self._get_suggested_unit(field)
         row_data["unit_cb"].set(unit)
 
+    def _on_operator_change(self, row_data: dict):
+        """运算符变化时，控制数值/单位输入框显示。"""
+        operator = row_data["op_cb"].get().strip()
+        # 金叉/死叉不需要数值和单位
+        if operator in ["金叉", "死叉"]:
+            row_data["value_entry"].pack_forget()
+            row_data["unit_cb"].pack_forget()
+        else:
+            row_data["value_entry"].pack(side="left", padx=(0, 6))
+            row_data["unit_cb"].pack(side="left", padx=(0, 6))
+
     def _set_execution_formula(self, formula: str):
         """写入执行区公式。"""
         self.current_formula = formula.strip()
@@ -480,19 +569,16 @@ class TDXTkApp(tk.Tk):
         self.latest_failed_count = 0
         self._refresh_selected_list([])
         if hasattr(self, "push_button"):
-            self.push_button.state(["disabled"])
+            self.push_button.configure(state="disabled")
 
     def _get_execution_formula(self) -> str:
         """读取执行区公式。"""
-        current_tab = self.notebook.select()
-        if not current_tab:
-            return self.current_formula.strip()
+        current_tab_name = self.tabview.get()
         
-        # Check if current tab matches our widgets
-        if current_tab == str(self.ai_tab):
-            return self.ai_formula_text.get("1.0", tk.END).strip()
-        elif current_tab == str(self.builder_tab):
-            return self.condition_formula_text.get("1.0", tk.END).strip()
+        if current_tab_name == "智能生成选股公式":
+            return self.ai_formula_text.get("1.0", "end-1c").strip()
+        elif current_tab_name == "条件组合公式":
+            return self.condition_formula_text.get("1.0", "end-1c").strip()
         
         return self.current_formula.strip()
 
@@ -510,7 +596,7 @@ class TDXTkApp(tk.Tk):
 
     def generate_formula_with_ai(self):
         """根据自然语言生成公式。"""
-        strategy = self.strategy_text.get("1.0", tk.END).strip()
+        strategy = self.strategy_text.get("1.0", "end-1c").strip()
         if not strategy:
             self._show_error("请输入选股策略")
             return
@@ -522,7 +608,7 @@ class TDXTkApp(tk.Tk):
         self._set_status("正在请求AI生成公式...")
         try:
             formula = self.generator.generate(strategy, provider, model)
-            self.ai_formula_text.delete("1.0", tk.END)
+            self.ai_formula_text.delete("1.0", "end")
             self.ai_formula_text.insert("1.0", formula)
             self._set_execution_formula(formula)
             self._set_status("代码生成成功")
@@ -534,7 +620,7 @@ class TDXTkApp(tk.Tk):
     def fill_test_formula(self):
         """填充示例公式。"""
         formula = "MA5 := MA(C, 5);\nMA10 := MA(C, 10);\nCROSS(MA5, MA10) AND V > REF(V, 1)"
-        self.ai_formula_text.delete("1.0", tk.END)
+        self.ai_formula_text.delete("1.0", "end")
         self.ai_formula_text.insert("1.0", formula)
         self._set_execution_formula(formula)
         self._set_status("已填入测试公式")
@@ -545,25 +631,36 @@ class TDXTkApp(tk.Tk):
         for row in self.condition_rows:
             field = row["field_cb"].get().strip()
             operator = row["op_cb"].get().strip()
-            raw_value = row["value_entry"].get().strip()
-            unit = row["unit_cb"].get().strip() or "元"
-            value = self._normalize_value_with_unit(raw_value, unit)
-            logic = row["logic_cb"].get().strip() or "AND"
-            if field and operator and value:
-                data.append(
-                    {
+            logic_raw = row["logic_cb"].get().strip() or "并且"
+            # 中文转英文
+            logic = "AND" if logic_raw == "并且" else "OR" if logic_raw == "或者" else "AND"
+
+            # 金叉/死叉不需要数值
+            if operator in ["金叉", "死叉"]:
+                if field and operator:
+                    data.append({
+                        "logic": logic,
+                        "field": field,
+                        "operator": operator,
+                        "value": "",
+                    })
+            else:
+                raw_value = row["value_entry"].get().strip()
+                unit = row["unit_cb"].get().strip() or "元"
+                value = self._normalize_value_with_unit(raw_value, unit)
+                if field and operator and value:
+                    data.append({
                         "logic": logic,
                         "field": field,
                         "operator": operator,
                         "value": value,
-                    }
-                )
+                    })
         if not data:
             self._show_error("请至少添加一个完整条件")
             return
         try:
             formula = self.builder.build_formula(data)
-            self.condition_formula_text.delete("1.0", tk.END)
+            self.condition_formula_text.delete("1.0", "end")
             self.condition_formula_text.insert("1.0", formula)
             self._set_execution_formula(formula)
             self._set_status("条件公式生成成功，已用于执行")
@@ -585,9 +682,9 @@ class TDXTkApp(tk.Tk):
         period = self.period_cb.get().strip()
 
         self._is_running = True
-        self.run_button.state(["disabled"])
-        self.push_button.state(["disabled"])
-        self.progress["value"] = 0
+        self.run_button.configure(state="disabled")
+        self.push_button.configure(state="disabled")
+        self.progress.set(0)
         self._set_status("选股中...")
 
         worker = threading.Thread(
@@ -622,8 +719,8 @@ class TDXTkApp(tk.Tk):
         if not block_name:
             self._show_error("请输入板块名称")
             return
-        self.run_button.state(["disabled"])
-        self.push_button.state(["disabled"])
+        self.run_button.configure(state="disabled")
+        self.push_button.configure(state="disabled")
         self._set_status("正在推送到通达信...")
         try:
             self.runner.push_to_block(block_name, self.latest_selected_stocks)
@@ -633,9 +730,9 @@ class TDXTkApp(tk.Tk):
             self._set_status(f"推送失败: {ex}")
             self._show_error(f"推送失败: {ex}")
         finally:
-            self.run_button.state(["!disabled"])
+            self.run_button.configure(state="normal")
             if self.latest_selected_stocks:
-                self.push_button.state(["!disabled"])
+                self.push_button.configure(state="normal")
 
     def _refresh_selected_list(self, rows: list[dict]):
         for item in self.selected_tree.get_children():
@@ -666,8 +763,8 @@ class TDXTkApp(tk.Tk):
             msg_type = msg[0]
             if msg_type == "progress":
                 _, done, total = msg
-                ratio = 0 if total == 0 else int(done * 100 / total)
-                self.progress["value"] = ratio
+                ratio = 0 if total == 0 else (done / total)
+                self.progress.set(ratio)
                 self._set_status(f"选股中: {done}/{total}")
             elif msg_type == "done":
                 _, result = msg
@@ -678,24 +775,24 @@ class TDXTkApp(tk.Tk):
                 self.latest_selected_details = selected_details
                 self.latest_failed_count = failed_count
                 self._refresh_selected_list(selected_details)
-                self.progress["value"] = 100
+                self.progress.set(1.0)
                 if selected:
                     self._set_status(f"选股完成：选出 {len(selected)} 只股票，失败 {failed_count} 只，可进行推送")
-                    self.push_button.state(["!disabled"])
+                    self.push_button.configure(state="normal")
                     self._show_info(f"选股完成：选出 {len(selected)} 只，请点击“推送到通达信”")
                 else:
-                    self.push_button.state(["disabled"])
+                    self.push_button.configure(state="disabled")
                     self._set_status(f"选股完成：未选出股票，失败 {failed_count} 只，无法推送")
                     self._show_info("选股完成，未选出符合条件的股票，无法推送")
                 self._is_running = False
                 keep_polling = False
             elif msg_type == "error":
                 _, error = msg
-                self.progress["value"] = 0
+                self.progress.set(0)
                 self.latest_selected_stocks = []
                 self.latest_selected_details = []
                 self._refresh_selected_list([])
-                self.push_button.state(["disabled"])
+                self.push_button.configure(state="disabled")
                 self._set_status(f"选股失败: {error}")
                 self._show_error(f"选股失败: {error}")
                 self._is_running = False
@@ -704,9 +801,9 @@ class TDXTkApp(tk.Tk):
         if self._is_running:
             self.after(100, self._poll_worker_messages)
         else:
-            self.run_button.state(["!disabled"])
+            self.run_button.configure(state="normal")
             if self.latest_selected_stocks:
-                self.push_button.state(["!disabled"])
+                self.push_button.configure(state="normal")
             while True:
                 try:
                     self._worker_queue.get_nowait()
