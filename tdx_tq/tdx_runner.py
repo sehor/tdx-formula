@@ -2,6 +2,7 @@ import pandas as pd
 import numpy as np
 import tdx_func as func
 from tqcenter import tq
+from tdx_data_service import get_data_service
 
 def parse_tdx_formula(formula_str):
     """
@@ -48,6 +49,12 @@ def run_strategy(stock_data, formula_lines):
         'H': stock_data['High'],  'HIGH':  stock_data['High'],
         'L': stock_data['Low'],   'LOW':   stock_data['Low'],
         'V': stock_data['Vol'],   'VOL':   stock_data['Vol'],
+        'AMOUNT': stock_data.get('Amount', stock_data['Close']), # fallback
+        'HSL':    stock_data.get('HSL',    0),
+        'PE':     stock_data.get('PE',     0),
+        'PB':     stock_data.get('PB',     0),
+        'CAPITAL': stock_data.get('CAPITAL', 0),
+        'TOTAL_CAP': stock_data.get('TOTAL_CAP', 0),
         'np': np,
         'pd': pd
     }
@@ -113,6 +120,7 @@ def run_universal_selection(strategy_file="strategy.txt"):
     print("-" * 20)
     
     tq.initialize(__file__)
+    data_service = get_data_service()
     
     try:
         # 3. 获取股票列表 (前100只)
@@ -135,7 +143,7 @@ def run_universal_selection(strategy_file="strategy.txt"):
                     stock_list=batch_stocks,
                     period='1d',
                     count=100, # 获取足够长的数据，防止计算 MA 等指标时长度不足
-                    field_list=['Open', 'High', 'Low', 'Close', 'Vol']
+                    field_list=['Open', 'High', 'Low', 'Close', 'Volume']
                 )
                 
                 # 检查数据完整性
@@ -150,14 +158,32 @@ def run_universal_selection(strategy_file="strategy.txt"):
                 # 为了通用性和性能，我们尝试 方案 B。
                 # 只要 Pandas 支持 df + df, df > df 等操作，通达信公式就能直接用于宽表！
                 
+                # 获取扩展财务/衍生指标
+                ext_indicators = data_service.get_extended_indicators(batch_stocks)
+                
                 # 构造宽表上下文
                 batch_data = {
                     'Close': data_dict['Close'],
                     'Open':  data_dict.get('Open', data_dict['Close']), # fallback
                     'High':  data_dict.get('High', data_dict['Close']),
                     'Low':   data_dict.get('Low',  data_dict['Close']),
-                    'Vol':   data_dict.get('Vol',  data_dict['Close']),
+                    'Vol':   data_dict.get('Volume',  data_dict['Close']), # 将 Volume 映射回 Vol 以兼容后续逻辑
+                    'Amount': data_dict.get('Amount', data_dict['Close']),
                 }
+                
+                # 将扩展指标广播为与 Close 形状一致的 DataFrame
+                # 这允许公式在任意时间点引用这些指标（虽然它们是当前的，但通常选股只看最新值）
+                for key in ['PE', 'PB', 'CAPITAL', 'TOTAL_CAP']:
+                    df = pd.DataFrame(np.nan, index=data_dict['Close'].index, columns=batch_stocks)
+                    for stock in batch_stocks:
+                        if stock in ext_indicators:
+                            df[stock] = ext_indicators[stock].get(key, np.nan)
+                    batch_data[key] = df
+                
+                # 计算 HSL (换手率) = 成交量 / 流通股本 * 100
+                # 注意：Vol 已经是手，CAPITAL 在 get_extended_indicators 中也处理成了手
+                if 'Vol' in batch_data and 'CAPITAL' in batch_data:
+                    batch_data['HSL'] = (batch_data['Vol'] / batch_data['CAPITAL']) * 100
                 
                 # 执行策略 (一次性计算 50 只股票)
                 result_df = run_strategy(batch_data, py_lines)

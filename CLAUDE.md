@@ -44,6 +44,10 @@ pip install -r requirements.txt
 - Model configuration: `provider-model_list.json`
 - System prompt instructs LLM to output pure TDX formula code without markdown
 
+## Constraints
+
+- **DO NOT modify `tdx_tq/tqcenter.py`** - This file wraps the TDX DLL and must remain unchanged.
+
 ## Key Files
 
 | File | Purpose |
@@ -52,5 +56,5 @@ pip install -r requirements.txt
 | `provider-model_list.json` | LLM provider and model configuration |
 | `tdx_tq/tdx_condition_builder.py` | Builds TDX formulas from structured conditions |
 | `tdx_tq/tdx_executor.py` | Parses and executes TDX formulas |
-| `tdx_tq/tqcenter.py` | Core DLL wrapper for TDX data access |
+| `tdx_tq/tqcenter.py` | Core DLL wrapper for TDX data access (DO NOT MODIFY) |
 | `tdx_tq/tdx_func.py` | TDX function implementations (REF, CROSS, MA, etc.) |

@@ -1,426 +1,402 @@
-import pandas as pd
+"""
+TDX 公式计算引擎
+纯计算类，负责执行已解析的公式
+"""
 import numpy as np
-import sys
-import os
-from typing import Union, List, Dict, Any
+import pandas as pd
 import re
+from typing import Dict, Any, List, Optional
 
-# 添加当前目录到 sys.path 以便导入 tqcenter
-current_dir = os.path.dirname(os.path.abspath(__file__))
-if current_dir not in sys.path:
-    sys.path.append(current_dir)
+from .tdx_formula_parser import TDXFormulaParser
+from .tdx_data_service import TDXDataService, get_data_service
 
-try:
-    from .tqcenter import tq
-except ImportError:
-    try:
-        from tqcenter import tq
-    except ImportError:
-        import tqcenter
-        tq = tqcenter.tq
 
-# 尝试导入 MyTT 或本地 tdx_func
-try:
-    from MyTT import *
-except ImportError:
-    try:
-        # 尝试从当前包导入 tdx_func
-        from .tdx_func import *
-    except ImportError:
+class TDXFormulaEngine:
+    """
+    TDX 公式计算引擎
+
+    采用"计算引擎 + 数据源适配器"模式：
+    - 本类只负责公式解析和计算
+    - 数据通过外部传入或通过数据服务获取
+    """
+
+    def __init__(self, data_service: Optional[TDXDataService] = None):
+        """
+        初始化计算引擎
+
+        Args:
+            data_service: 可选的数据服务，如果不提供则使用默认单例
+        """
+        self._parser = TDXFormulaParser()
+        self._data_service = data_service or get_data_service()
+
+        # 预构建函数环境（性能优化）
+        self._function_env = self._build_function_env()
+
+    def _build_function_env(self) -> Dict[str, Any]:
+        """
+        构建公式执行所需的函数环境
+
+        在类初始化阶段准备好所有需要的函数，避免每次执行时重复导入
+        """
+        env = {}
+
+        # 尝试从 MyTT 导入
         try:
-            from tdx_func import *
+            import MyTT
+            import types
+            for name in dir(MyTT):
+                if not name.startswith('_') and not isinstance(getattr(MyTT, name), types.ModuleType):
+                    env[name] = getattr(MyTT, name)
         except ImportError:
-            print("Warning: MyTT or tdx_func not found. Strategy functions may fail.")
+            pass
 
-class TDXExecutor:
-    """
-    TDX公式解析与执行器
-    负责获取数据、解析TDX公式并执行
-    """
-    
-    def __init__(self):
-        self.common_mapping = {
-            "AND": "&",
-            "OR": "|",
-            "and": "&",
-            "or": "|",
-            "EQUAL": "==", 
-            # 可以根据需要添加更多替换规则
-        }
-        
-        # 加载基础函数环境
-        self.base_context = {}
-        # 尝试从 globals() 中获取导入的 MyTT/tdx_func 函数
-        # 过滤掉以_开头的私有成员和模块对象
-        import types
-        for name, obj in globals().items():
-            if not name.startswith('_') and not isinstance(obj, types.ModuleType):
-                self.base_context[name] = obj
-
-
-    def _fetch_data_batch(self, stock_list: List[str], period: str = '1d', count: int = 250) -> Dict[str, Dict[str, np.ndarray]]:
-        """
-        批量获取多只股票的行情数据
-        返回格式: { 'stock_code': {'C': array, 'O': array, ...}, ... }
-        """
-        fields = ['Open', 'High', 'Low', 'Close', 'Vol', 'Amount']
-        field_map = {
-            'Open': 'O', 'High': 'H', 'Low': 'L', 'Close': 'C', 'Vol': 'V', 'Amount': 'AMOUNT'
-        }
-        
+        # 从 tdx_func 导入（作为 MyTT 的补充或替代）
         try:
-            # 一次性获取所有数据
-            raw_data = tq.get_market_data(
-                stock_list=stock_list,
-                field_list=fields,
-                period=period,
-                count=count
-            )
-        except Exception as e:
-            raise RuntimeError(f"批量获取数据失败: {e}")
+            from . import tdx_func
+            import types
+            for name in dir(tdx_func):
+                if not name.startswith('_') and not isinstance(getattr(tdx_func, name), types.ModuleType):
+                    # 优先使用 tdx_func 中的实现（如果没有被 MyTT 覆盖）
+                    if name not in env:
+                        env[name] = getattr(tdx_func, name)
+        except ImportError:
+            pass
 
-        if not raw_data:
-            return {}
+        return env
 
-        batch_context = {}
-        
-        # 遍历每一只股票
-        for stock_code in stock_list:
-            stock_context = {}
-            has_data = False
-            length = 0
-            
-            # 提取该股票的所有字段
-            for tq_field, tdx_var in field_map.items():
-                if tq_field in raw_data and stock_code in raw_data[tq_field].columns:
-                    series = raw_data[tq_field][stock_code].values
-                    # 简单校验数据有效性（非全NaN）
-                    if len(series) > 0:
-                        stock_context[tdx_var] = series
-                        length = len(series)
-                        has_data = True
-            
-            if has_data and 'C' in stock_context:
-                # 补全缺失字段
-                for tdx_var in field_map.values():
-                    if tdx_var not in stock_context:
-                        stock_context[tdx_var] = np.full(length, np.nan)
-                
-                batch_context[stock_code] = stock_context
-            else:
-                # 该股票无有效数据，跳过或记录错误
+    def execute(
+        self,
+        stock_code: str,
+        formula: str,
+        data: Optional[Dict[str, np.ndarray]] = None,
+        financial_data: Optional[Dict[str, float]] = None,
+        period: str = '1d',
+        count: int = 250
+    ) -> Dict[str, Any]:
+        """
+        执行单只股票的公式计算
+
+        Args:
+            stock_code: 股票代码
+            formula: TDX 公式字符串
+            data: 可选的预加载数据，如果提供则不使用数据服务获取
+            financial_data: 可选的财务数据，如果提供则不使用数据服务获取
+            period: 周期（仅在 data 为 None 时使用）
+            count: 数据长度（仅在 data 为 None 时使用）
+
+        Returns:
+            {
+                'success': bool,
+                'stock_code': str,
+                'formula': str,
+                'py_code': str,
+                'is_triggered': bool,
+                'last_value': Any,
+                'error': str (可选)
+            }
+        """
+        # 1. 获取数据
+        if data is None:
+            try:
+                data = self._data_service.get_single_stock_data(stock_code, period, count)
+            except Exception as e:
+                return {
+                    'success': False,
+                    'stock_code': stock_code,
+                    'error': f"数据获取失败：{str(e)}"
+                }
+
+        # 1b. 获取财务数据并加载到缓存
+        if financial_data is None:
+            try:
+                self._data_service.load_financial_data_to_cache([stock_code])
+            except Exception as e:
+                # 财务数据获取失败不影响计算，只是 DYNAINFO 会返回 NaN
                 pass
-                
-        return batch_context
+        elif financial_data:
+            # 如果提供了财务数据，直接加载到缓存
+            try:
+                from .tdx_func import set_financial_data_cache
+                # 转换为 DYNAINFO 格式
+                dynainfo_data = {}
+                for key, value in financial_data.items():
+                    if key.startswith('FINVALUE_'):
+                        code = int(key.replace('FINVALUE_', ''))
+                        dynainfo_data[code] = value
+                    elif isinstance(key, int):
+                        dynainfo_data[key] = value
+                if dynainfo_data:
+                    set_financial_data_cache(stock_code, dynainfo_data)
+            except Exception:
+                pass
 
-    def _fetch_data(self, stock_code: str, period: str = '1d', count: int = 250) -> Dict[str, np.ndarray]:
-        """
-        获取单只股票的行情数据并转换为 numpy 数组字典
-        复用 batch 方法
-        """
-        batch_result = self._fetch_data_batch([stock_code], period, count)
-        if stock_code in batch_result:
-            return batch_result[stock_code]
-        else:
-            raise ValueError(f"未获取到股票 {stock_code} 的数据")
-
-    def execute_batch(self, stock_list: List[str], formula: str, period: str = '1d', count: int = 250) -> List[Dict[str, Any]]:
-        """
-        批量执行公式
-        """
-        results = []
-        
-        # 1. 批量获取数据
+        # 2. 解析公式
         try:
-            batch_data = self._fetch_data_batch(stock_list, period, count)
+            py_code = self._parser.parse(formula)
         except Exception as e:
-            return [{'stock_code': s, 'success': False, 'error': str(e)} for s in stock_list]
-        
-        # 2. 准备基础环境（MyTT函数）
-        import MyTT
-        base_context = {}
-        for name in dir(MyTT):
-            if not name.startswith('_'):
-                base_context[name] = getattr(MyTT, name)
-        
-        # 3. 预转译公式（只需转译一次）
-        py_code = self.transpile_formula(formula)
-        
-        # 4. 循环执行
+            return {
+                'success': False,
+                'stock_code': stock_code,
+                'error': f"公式解析失败：{str(e)}"
+            }
+
+        # 3. 执行计算
+        try:
+            result = self._evaluate(py_code, data, stock_code)
+            return self._process_result(stock_code, formula, py_code, result)
+        except Exception as e:
+            return {
+                'success': False,
+                'stock_code': stock_code,
+                'py_code': py_code,
+                'error': f"计算执行失败：{str(e)}"
+            }
+
+    def execute_batch(
+        self,
+        stock_list: List[str],
+        formula: str,
+        period: str = '1d',
+        count: int = 250,
+        data: Optional[Dict[str, Dict[str, np.ndarray]]] = None
+    ) -> List[Dict[str, Any]]:
+        """
+        批量执行公式计算
+
+        Args:
+            stock_list: 股票代码列表
+            formula: TDX 公式字符串
+            period: 周期
+            count: 数据长度
+            data: 可选的预加载批量数据，如果提供则不使用数据服务获取
+
+        Returns:
+            结果列表，每个元素同 execute() 返回值
+        """
+        # 1. 获取数据
+        if data is None:
+            try:
+                data = self._data_service.get_market_data(stock_list, period, count)
+            except Exception as e:
+                return [{
+                    'stock_code': s,
+                    'success': False,
+                    'error': f"批量数据获取失败：{str(e)}"
+                } for s in stock_list]
+
+        # 2. 解析公式（只需一次）
+        try:
+            py_code = self._parser.parse(formula)
+        except Exception as e:
+            return [{
+                'stock_code': s,
+                'success': False,
+                'error': f"公式解析失败：{str(e)}"
+            } for s in stock_list]
+
+        # 3. 批量计算
+        results = []
         for stock_code in stock_list:
-            if stock_code not in batch_data:
+            if stock_code not in data:
                 results.append({
                     'stock_code': stock_code,
-                    'success': False, 
-                    'error': "No data fetched"
+                    'success': False,
+                    'error': "No data available"
                 })
                 continue
-                
-            context = batch_data[stock_code]
-            
-            # 合并环境
-            execution_context = base_context.copy()
-            execution_context.update(context)
-            
+
             try:
-                # eval 执行
-                result_val = eval(py_code, {"__builtins__": {}}, execution_context)
-                
-                # 处理结果
-                is_triggered = False
-                last_value = None
-                
-                if isinstance(result_val, np.ndarray):
-                    if len(result_val) > 0:
-                        last_value = result_val[-1]
-                        is_triggered = self._resolve_trigger_value(last_value)
-                else:
-                    last_value = result_val
-                    is_triggered = self._resolve_trigger_value(last_value)
-    
-                results.append({
-                    'success': True,
-                    'stock_code': stock_code,
-                    'formula': formula,
-                    'py_code': py_code,
-                    'is_triggered': is_triggered,
-                    'last_value': last_value
-                })
-    
+                result = self._evaluate(py_code, data[stock_code], stock_code)
+                results.append(self._process_result(stock_code, formula, py_code, result))
             except Exception as e:
                 results.append({
                     'stock_code': stock_code,
                     'success': False,
-                    'error': f"Execution error: {str(e)}",
-                    'py_code': py_code
+                    'py_code': py_code,
+                    'error': f"计算执行失败：{str(e)}"
                 })
-                
+
         return results
 
+    def _evaluate(self, py_code: str, context: Dict[str, np.ndarray], stock_code: str = None) -> Any:
+        """
+        执行 Python 代码
+
+        Args:
+            py_code: 转译后的 Python 代码
+            context: 数据上下文（包含 O, H, L, C, V 等）
+            stock_code: 股票代码（用于获取财务数据）
+
+        Returns:
+            计算结果
+        """
+        # 设置当前股票代码（供 DYNAINFO 函数使用）
+        if stock_code:
+            try:
+                from .tdx_func import set_current_stock_code
+                set_current_stock_code(stock_code)
+            except ImportError:
+                pass
+
+        # 合并函数环境和数据上下文
+        execution_context = self._function_env.copy()
+        execution_context.update(context)
+
+        # 检查是否包含分号（多语句）或赋值语句
+        if ';' in py_code or re.search(r'\w+\s*=', py_code):
+            # 使用 exec 执行多语句
+            exec(py_code, {"__builtins__": {}}, execution_context)
+            # 获取最后一个表达式的结果
+            result_val = execution_context.get('result', None)
+            if result_val is None:
+                # 尝试获取 context 中的最后一个变量
+                for key in ['C', 'O', 'H', 'L', 'V']:
+                    if key in execution_context and hasattr(execution_context[key], '__len__'):
+                        result_val = execution_context[key]
+                        break
+        else:
+            # 使用 eval 执行单表达式
+            result_val = eval(py_code, {"__builtins__": {}}, execution_context)
+
+        return result_val
+
+    def _process_result(
+        self,
+        stock_code: str,
+        formula: str,
+        py_code: str,
+        result: Any
+    ) -> Dict[str, Any]:
+        """
+        处理计算结果
+
+        Args:
+            stock_code: 股票代码
+            formula: 原始公式
+            py_code: 转译后的 Python 代码
+            result: 计算结果
+
+        Returns:
+            标准化结果字典
+        """
+        is_triggered = False
+        last_value = None
+
+        if isinstance(result, np.ndarray):
+            if len(result) > 0:
+                last_value = result[-1]
+                is_triggered = self._resolve_trigger_value(last_value)
+        elif isinstance(result, pd.Series):
+            if len(result) > 0:
+                last_value = result.iloc[-1]
+                is_triggered = self._resolve_trigger_value(last_value)
+        elif isinstance(result, list):
+            if len(result) > 0:
+                last_value = result[-1]
+                is_triggered = self._resolve_trigger_value(last_value)
+        else:
+            last_value = result
+            is_triggered = self._resolve_trigger_value(last_value)
+
+        return {
+            'success': True,
+            'stock_code': stock_code,
+            'formula': formula,
+            'py_code': py_code,
+            'is_triggered': is_triggered,
+            'last_value': last_value
+        }
+
     def _resolve_trigger_value(self, value: Any) -> bool:
+        """
+        解析触发值
+
+        Args:
+            value: 计算结果值
+
+        Returns:
+            是否触发（布尔值）
+        """
         if isinstance(value, (bool, np.bool_)):
             return bool(value)
         if pd.isna(value):
             return False
         return bool(value != 0)
 
+    def parse_formula(self, formula: str) -> str:
+        """
+        仅解析公式，不执行
+
+        Args:
+            formula: TDX 公式字符串
+
+        Returns:
+            Python 代码字符串
+        """
+        return self._parser.parse(formula)
+
+    def validate_formula(self, formula: str) -> tuple:
+        """
+        验证公式是否合法
+
+        Args:
+            formula: TDX 公式字符串
+
+        Returns:
+            (是否合法，错误信息)
+        """
+        return self._parser.validate(formula)
+
+    # ===========================================
+    # 向后兼容方法（不推荐在新代码中使用）
+    # ===========================================
+
     def transpile_formula(self, formula: str) -> str:
         """
-        将 TDX 公式转换为 Python 可执行代码
-        处理逻辑运算符、单等号和括号层级，生成可安全 eval 的表达式
+        将 TDX 公式转换为 Python 可执行代码（向后兼容）
+
+        Args:
+            formula: TDX 公式字符串
+
+        Returns:
+            Python 可执行代码字符串
         """
-        formula = formula.strip()
-        if not formula:
-            raise ValueError("公式不能为空")
+        return self._parser.parse(formula)
 
-        formula = formula.replace('（', '(').replace('）', ')').replace('，', ',')
-        alias_map = {
-            'OPEN': 'O',
-            'HIGH': 'H',
-            'LOW': 'L',
-            'CLOSE': 'C',
-            'VOL': 'V',
-            'VOLUME': 'V',
-            'AMOUNT': 'AMOUNT'
-        }
-        for alias, target in alias_map.items():
-            formula = re.sub(rf'\b{alias}\b', target, formula, flags=re.IGNORECASE)
-
-        formula = re.sub(r'\bAND\b', '&', formula, flags=re.IGNORECASE)
-        formula = re.sub(r'\bOR\b', '|', formula, flags=re.IGNORECASE)
-        formula = re.sub(r'\bEQUAL\b', '==', formula, flags=re.IGNORECASE)
-        formula = re.sub(r'(?<![<>=!:])=(?![=])', '==', formula)
-
-        def split_top_level(expr: str, delimiter: str) -> List[str]:
-            parts = []
-            start = 0
-            depth = 0
-            i = 0
-            while i < len(expr):
-                ch = expr[i]
-                if ch == '(':
-                    depth += 1
-                elif ch == ')':
-                    depth -= 1
-                    if depth < 0:
-                        raise ValueError("公式括号不匹配")
-                elif ch == delimiter and depth == 0:
-                    parts.append(expr[start:i])
-                    start = i + 1
-                i += 1
-            if depth != 0:
-                raise ValueError("公式括号不匹配")
-            parts.append(expr[start:])
-            return parts
-
-        def find_matching_paren(expr: str, start_idx: int) -> int:
-            depth = 0
-            for i in range(start_idx, len(expr)):
-                if expr[i] == '(':
-                    depth += 1
-                elif expr[i] == ')':
-                    depth -= 1
-                    if depth == 0:
-                        return i
-            raise ValueError("公式括号不匹配")
-
-        def has_outer_parens(expr: str) -> bool:
-            expr = expr.strip()
-            if not expr or expr[0] != '(' or expr[-1] != ')':
-                return False
-            depth = 0
-            for i, ch in enumerate(expr):
-                if ch == '(':
-                    depth += 1
-                elif ch == ')':
-                    depth -= 1
-                    if depth == 0 and i != len(expr) - 1:
-                        return False
-            return depth == 0
-
-        def wrap_term(term: str) -> str:
-            term = term.strip()
-            if not term:
-                raise ValueError("公式存在空表达式")
-            if has_outer_parens(term):
-                return term
-            return f"({term})"
-
-        def process_parenthesized(expr: str) -> str:
-            result = []
-            i = 0
-            while i < len(expr):
-                if expr[i] == '(':
-                    j = find_matching_paren(expr, i)
-                    inner = expr[i + 1:j]
-                    result.append('(' + rewrite_expression(inner) + ')')
-                    i = j + 1
-                else:
-                    result.append(expr[i])
-                    i += 1
-            return ''.join(result)
-
-        def rewrite_expression(expr: str) -> str:
-            expr = expr.strip()
-            if not expr:
-                return expr
-
-            comma_parts = split_top_level(expr, ',')
-            if len(comma_parts) > 1:
-                return ', '.join(rewrite_expression(part) for part in comma_parts)
-
-            expr = process_parenthesized(expr)
-
-            or_parts = split_top_level(expr, '|')
-            if len(or_parts) > 1:
-                return ' | '.join(wrap_term(rewrite_expression(part)) for part in or_parts)
-
-            and_parts = split_top_level(expr, '&')
-            if len(and_parts) > 1:
-                return ' & '.join(wrap_term(rewrite_expression(part)) for part in and_parts)
-
-            return expr.strip()
-
-        formula = rewrite_expression(formula)
-        formula = f"({formula})"
-        
-        return formula
-
-    def execute(self, stock_code: str, formula: str, period: str = '1d', count: int = 250) -> Dict[str, Any]:
+    def _fetch_data(self, stock_code: str, period: str = '1d', count: int = 250) -> Dict[str, np.ndarray]:
         """
-        执行公式
-        :param stock_code: 股票代码，如 '600519.SH'
-        :param formula: TDX 公式字符串，如 'CROSS(MA(C,5), MA(C,10)) AND V > REF(V,1)'
-        :param period: 周期
-        :param count: 数据长度
-        :return: 包含结果的字典
+        获取单只股票数据（向后兼容）
+
+        Args:
+            stock_code: 股票代码
+            period: 周期
+            count: 数据长度
+
+        Returns:
+            数据字典
         """
-        # 1. 获取并准备数据
-        try:
-            context = self._fetch_data(stock_code, period, count)
-        except Exception as e:
-            return {'success': False, 'error': str(e)}
+        return self._data_service.get_single_stock_data(stock_code, period, count)
 
-        # 2. 注入 MyTT 函数到上下文
-        # 这里的 MyTT.* 已经在文件头部导入，但为了 eval 能访问，需要放入 locals 或 globals
-        # 我们构建一个 execution_context
-        
-        execution_context = {}
-        # 导入 MyTT 的所有函数
-        import MyTT
-        for name in dir(MyTT):
-            if not name.startswith('_'):
-                execution_context[name] = getattr(MyTT, name)
-        
-        # 注入数据变量 (C, V, O, H, L 等)
-        execution_context.update(context)
+    def _fetch_data_batch(
+        self,
+        stock_list: List[str],
+        period: str = '1d',
+        count: int = 250
+    ) -> Dict[str, Dict[str, np.ndarray]]:
+        """
+        批量获取股票数据（向后兼容）
 
-        # 3. 转换公式
-        py_code = self.transpile_formula(formula)
+        Args:
+            stock_list: 股票代码列表
+            period: 周期
+            count: 数据长度
 
-        # 4. 执行
-        try:
-            # eval 执行
-            result = eval(py_code, {"__builtins__": {}}, execution_context)
-            
-            # 处理结果
-            is_triggered = False
-            last_value = None
-            
-            if isinstance(result, np.ndarray):
-                if len(result) > 0:
-                    last_value = result[-1]
-                    is_triggered = self._resolve_trigger_value(last_value)
-            else:
-                last_value = result
-                is_triggered = self._resolve_trigger_value(last_value)
-
-            return {
-                'success': True,
-                'stock_code': stock_code,
-                'formula': formula,
-                'py_code': py_code,
-                'is_triggered': is_triggered,
-                'last_value': last_value,
-                # 'result_array': result # 可选：返回完整数组
-            }
-
-        except Exception as e:
-            return {
-                'success': False,
-                'error': f"执行出错: {str(e)}",
-                'py_code': py_code
-            }
+        Returns:
+            批量数据字典
+        """
+        return self._data_service.get_market_data(stock_list, period, count)
 
 
-
-# 示例调用代码 (当作为脚本运行时)
-if __name__ == "__main__":
-    executor = TDXExecutor()
-    
-    # 测试代码：贵州茅台
-    code = "600519.SH"
-    
-    # 示例公式：5日均线上穿10日均线，且成交量大于昨日成交量
-    tdx_formula = "CROSS(MA(C,5), MA(C,10)) AND V > REF(V,1)"
-    
-    print(f"正在分析 {code} ...")
-    print(f"公式: {tdx_formula}")
-    
-    # 注意：需要确保 TQ 接口已初始化或能自动初始化
-    # 如果 tqcenter 需要 explicit init，这里可能需要调用 tq.initialize(...)
-    # 假设 tqcenter 内部有自动初始化逻辑 (查看源码发现有 _auto_initialize)
-    
-    result = executor.execute(code, tdx_formula)
-    
-    if result['success']:
-        print("-" * 30)
-        print(f"Python 代码: {result['py_code']}")
-        print(f"最新是否触发: {result['is_triggered']}")
-        print(f"最新值: {result['last_value']}")
-        if result['is_triggered']:
-            print(">>> 符合条件！")
-        else:
-            print(">>> 不符合条件。")
-    else:
-        print(f"Error: {result['error']}")
+# 兼容性别名
+TDXExecutor = TDXFormulaEngine

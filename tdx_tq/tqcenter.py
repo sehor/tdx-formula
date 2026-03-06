@@ -1578,14 +1578,24 @@ class tq:
                     print(f"获取{stock}财务数据错误: {data_dict.get('Error')}")
                     continue
 
-                # 获取所有列表的长度，检查是否一致
-                list_lengths = [len(v) for v in data_dict['Data'].values()]
-                if len(set(list_lengths)) != 1:
+                # 提取 Data 字段并过滤 None
+                data_content = data_dict.get('Data', {})
+                if not data_content:
+                    print(f"获取{stock}财务数据失败: 'Data' 字段为空")
+                    continue
+                
+                valid_data = {k: v for k, v in data_content.items() if v is not None}
+                if not valid_data:
+                    print(f"获取{stock}财务数据失败: 所有字段均为 None. 现有字段: {list(data_content.keys())}")
+                    continue
+
+                list_lengths = [len(v) for v in valid_data.values()]
+                if len(set(list_lengths)) > 1:
                     print("输入字典中各字段的列表长度不一致，返回当前数据。")
-                    return data_dict['Data']
+                    return valid_data
                 
                 # 2. 转换为DataFrame
-                df = pd.DataFrame(data_dict['Data'])
+                df = pd.DataFrame(valid_data)
                 result_dict[stock] = df
 
             except Exception as e:

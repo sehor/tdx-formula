@@ -119,7 +119,7 @@ class StrategyRunnerService:
         total_stocks = len(stock_list)
         all_selected: list[str] = []
         failed_count = 0
-        batch_size = 50
+        batch_size = 200  # 增加批量大小以充分利用并行的 TQ 接口
 
         if on_progress:
             on_progress(0, total_stocks)
@@ -231,7 +231,7 @@ class TDXTkApp(ctk.CTk):
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
 
-        self.title("TDX 公式选股器")
+        self.title("选股器")
         self.geometry("1280x900")
 
         # 字体常量
@@ -284,7 +284,7 @@ class TDXTkApp(ctk.CTk):
         # 侧边栏标题
         sidebar_title = ctk.CTkLabel(
             self.sidebar,
-            text="📊 TDX 选股器",
+            text="选股",
             font=self.TITLE_FONT,
             text_color=self.COLOR_ACCENT
         )
@@ -297,7 +297,7 @@ class TDXTkApp(ctk.CTk):
         # AI 生成按钮
         self.ai_nav_btn = ctk.CTkButton(
             nav_frame,
-            text="🤖 AI 智能生成",
+            text="智能生成",
             font=("微软雅黑", 13),
             height=50,
             corner_radius=10,
@@ -392,13 +392,13 @@ class TDXTkApp(ctk.CTk):
             self.builder_page_frame.pack(fill="x", pady=(0, 20))
 
     def _create_ai_page(self):
-        """创建 AI 智能生成页面。"""
+        """创建 智能生成。"""
         self.ai_page_frame = ctk.CTkFrame(self.canvas, fg_color="transparent")
 
         # 页面标题
         title = ctk.CTkLabel(
             self.ai_page_frame,
-            text="AI 智能生成选股公式",
+            text="智能生成选股公式",
             font=self.HEADER_FONT,
             text_color=self.COLOR_ACCENT,
             anchor="w"

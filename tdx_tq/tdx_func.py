@@ -1,13 +1,61 @@
 import pandas as pd
 import numpy as np
 
+# 全局财务数据缓存（由数据层注入）
+# 格式：{ 'stock_code': {39: pe_value, 40: pb_value, ...}, ... }
+_financial_data_cache = {}
+
+def set_financial_data_cache(stock_code: str, data: dict):
+    """设置单只股票的财务数据缓存"""
+    _financial_data_cache[stock_code] = data
+
+def clear_financial_data_cache():
+    """清空财务数据缓存"""
+    _financial_data_cache.clear()
+
+def get_financial_data_cache() -> dict:
+    """获取财务数据缓存"""
+    return _financial_data_cache
+
+
+# --- 动态行情函数 (Dynamic Market Data) ---
+# DYNAINFO 函数从全局缓存获取财务数据
+# 当前股票代码通过执行上下文获取
+_current_stock_code = None
+
+def set_current_stock_code(code: str):
+    """设置当前股票代码（由执行引擎在计算前设置）"""
+    global _current_stock_code
+    _current_stock_code = code
+
+def DYNAINFO(code: int):
+    """
+    获取动态行情数据（财务指标）
+
+    常用代码:
+    - 39: 市盈率 (PE)
+    - 40: 市净率 (PB)
+    - 41: 流通股
+    - 42: 总市值
+
+    注意：此函数从全局财务数据缓存获取数据
+    需要先调用 set_financial_data_cache 设置数据
+    """
+    global _current_stock_code
+    if _current_stock_code is None:
+        return np.nan
+
+    stock_data = _financial_data_cache.get(_current_stock_code, {})
+    return stock_data.get(code, np.nan)
+
+
 # --- 引用函数 (Reference) ---
 def REF(S, N=1):
     """
     引用若干周期前的数据
     例如：REF(CLOSE, 1) 表示昨收
     """
-    return S.shift(N)
+    return pd.Series(S).shift(N)
 
 # --- 逻辑函数 (Logic) ---
 def IF(CONDITION, A, B):

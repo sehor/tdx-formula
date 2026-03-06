@@ -50,9 +50,9 @@ class PythonStrategyExecutor:
         批量获取多只股票的行情数据
         返回格式: { 'stock_code': {'C': array, 'O': array, ...}, ... }
         """
-        fields = ['Open', 'High', 'Low', 'Close', 'Vol', 'Amount']
+        fields = ['Open', 'High', 'Low', 'Close', 'Volume', 'Amount']
         field_map = {
-            'Open': 'O', 'High': 'H', 'Low': 'L', 'Close': 'C', 'Vol': 'V', 'Amount': 'AMOUNT'
+            'Open': 'O', 'High': 'H', 'Low': 'L', 'Close': 'C', 'Volume': 'V', 'Amount': 'AMOUNT'
         }
         
         try:
