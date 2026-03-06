@@ -1,7 +1,13 @@
 import numpy as np
-from typing import List, Dict
+import pandas as pd
+from typing import List, Dict, Optional
+from datetime import datetime, timedelta
 import sys
 import os
+import logging
+
+# 配置日志
+logger = logging.getLogger(__name__)
 
 # 添加当前目录到 sys.path 以便导入 tqcenter
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -17,16 +23,41 @@ except ImportError:
         import tqcenter
         tq = tqcenter.tq
 
+# 导入缓存管理器
+try:
+    from .cache_manager import get_cache_manager, DataCacheManager
+except ImportError:
+    from cache_manager import get_cache_manager, DataCacheManager
+
+# 导入缓存验证器
+try:
+    from .cache_validator import CacheValidator, validate_and_refresh_cache
+except ImportError:
+    from cache_validator import CacheValidator, validate_and_refresh_cache
+
 
 class TDXDataService:
     """
     TDX 数据访问层
     负责从 TongDaXin DLL 获取市场数据
+    
+    新增：集成本地缓存功能，减少重复数据获取
+    - 历史行情数据：固定使用前复权，缓存到本地
+    - 静态数据：股票列表、财务数据等，每日更新
     """
 
-    def __init__(self, connection_path: str = None):
+    def __init__(self, connection_path: str = None, enable_cache: bool = True, cache_dir: str = "cache"):
         self._default_period = '1d'
         self._default_count = 250
+        self._enable_cache = enable_cache
+        
+        # 初始化缓存管理器
+        if enable_cache:
+            self._cache_manager = get_cache_manager(cache_dir)
+            self._cache_validator = CacheValidator(self._cache_manager)
+        else:
+            self._cache_manager = None
+            self._cache_validator = None
         
         # 自动初始化 TQ 连接
         if connection_path is None:
@@ -57,15 +88,19 @@ class TDXDataService:
         self,
         stock_list: List[str],
         period: str = '1d',
-        count: int = 250
+        count: int = 250,
+        use_cache: bool = True
     ) -> Dict[str, Dict[str, np.ndarray]]:
         """
         批量获取多只股票的行情数据
+        
+        新增：支持本地缓存，固定使用前复权数据
 
         Args:
             stock_list: 股票代码列表，如 ['600519.SH', '000001.SZ']
             period: 周期，如 '1d' (日线), '5m' (5 分钟)
             count: 获取的数据条数
+            use_cache: 是否使用缓存（默认True）
 
         Returns:
             {
@@ -80,50 +115,130 @@ class TDXDataService:
                 ...
             }
         """
+        # 字段映射
         fields = ['Open', 'High', 'Low', 'Close', 'Volume', 'Amount']
         field_map = {
             'Open': 'O', 'High': 'H', 'Low': 'L', 'Close': 'C', 'Volume': 'V', 'Amount': 'AMOUNT'
         }
-
-        try:
-            raw_data = tq.get_market_data(
-                stock_list=stock_list,
-                field_list=fields,
-                period=period,
-                count=count
-            )
-        except Exception as e:
-            raise RuntimeError(f"批量获取数据失败：{e}")
-
-        if not raw_data:
-            return {}
-
+        
         batch_context = {}
-
-        # 遍历每一只股票
-        for stock_code in stock_list:
-            stock_context = {}
-            has_data = False
-            length = 0
-
-            # 提取该股票的所有字段
-            for tq_field, tdx_var in field_map.items():
-                if tq_field in raw_data and stock_code in raw_data[tq_field].columns:
-                    series = raw_data[tq_field][stock_code].values
-                    if len(series) > 0:
-                        stock_context[tdx_var] = series
-                        length = len(series)
-                        has_data = True
-
-            if has_data and 'C' in stock_context:
-                # 补全缺失字段
-                for tdx_var in field_map.values():
-                    if tdx_var not in stock_context:
-                        stock_context[tdx_var] = np.full(length, np.nan)
-
-                batch_context[stock_code] = stock_context
-
+        stocks_to_fetch = []
+        
+        # 1. 尝试从缓存获取
+        if use_cache and self._cache_manager:
+            for stock_code in stock_list:
+                cached_data = self._get_cached_market_data(stock_code, period, count)
+                if cached_data is not None:
+                    batch_context[stock_code] = cached_data
+                else:
+                    stocks_to_fetch.append(stock_code)
+        else:
+            stocks_to_fetch = stock_list
+        
+        # 2. 从 TQ 获取剩余数据（批量）
+        if stocks_to_fetch:
+            try:
+                # 固定使用前复权
+                raw_data = tq.get_market_data(
+                    stock_list=stocks_to_fetch,
+                    field_list=fields,
+                    period=period,
+                    count=count,
+                    dividend_type='front'  # 固定前复权
+                )
+                
+                # 处理并缓存数据
+                for stock_code in stocks_to_fetch:
+                    stock_context = self._process_raw_data(stock_code, raw_data, field_map)
+                    if stock_context:
+                        batch_context[stock_code] = stock_context
+                        
+                        # 保存到缓存（完整数据）
+                        if use_cache and self._cache_manager:
+                            self._save_market_data_to_cache(stock_code, period, stock_code, raw_data, field_map)
+                            
+            except Exception as e:
+                if not batch_context:  # 如果缓存也没有，抛出异常
+                    raise RuntimeError(f"批量获取数据失败：{e}")
+                # 如果有部分缓存数据，继续执行
+        
         return batch_context
+    
+    def _get_cached_market_data(self, stock_code: str, period: str, count: int) -> Optional[Dict[str, np.ndarray]]:
+        """从缓存获取单只股票数据（带验证）"""
+        if not self._cache_manager:
+            return None
+        
+        try:
+            # 1. 先验证缓存是否有效
+            if self._cache_validator:
+                is_valid, reason = self._cache_validator.validate_market_cache(stock_code, period)
+                if not is_valid:
+                    logger.debug(f"{stock_code} 缓存无效: {reason}")
+                    return None
+            
+            # 2. 从缓存加载数据
+            df = self._cache_manager.get_market_data_from_cache(stock_code, period, count)
+            if df is not None and len(df) >= count:
+                # 转换为 numpy 数组格式
+                return {
+                    'O': df['Open'].values,
+                    'H': df['High'].values,
+                    'L': df['Low'].values,
+                    'C': df['Close'].values,
+                    'V': df['Volume'].values,
+                    'AMOUNT': df.get('Amount', df['Close']).values
+                }
+        except Exception as e:
+            logger.debug(f"从缓存获取数据失败 {stock_code}: {e}")
+        return None
+    
+    def _save_market_data_to_cache(self, stock_code: str, period: str, 
+                                   raw_stock_code: str, raw_data: dict, field_map: dict):
+        """保存行情数据到缓存"""
+        if not self._cache_manager:
+            return
+        
+        try:
+            # 构建 DataFrame
+            data_dict = {}
+            index_data = None
+            for tq_field, tdx_var in field_map.items():
+                if tq_field in raw_data and raw_stock_code in raw_data[tq_field].columns:
+                    data_dict[tq_field] = raw_data[tq_field][raw_stock_code]
+                    if index_data is None:
+                        index_data = raw_data[tq_field].index
+            
+            if data_dict and index_data is not None:
+                df = pd.DataFrame(data_dict)
+                df.index = pd.to_datetime(index_data)
+                self._cache_manager.save_market_data_to_cache(stock_code, period, df)
+                logger.debug(f"已保存缓存: {stock_code} {period}, 数据条数: {len(df)}")
+        except Exception as e:
+            logger.debug(f"保存缓存失败 {stock_code}: {e}")  # 缓存失败不影响主流程
+    
+    def _process_raw_data(self, stock_code: str, raw_data: dict, field_map: dict) -> Optional[Dict[str, np.ndarray]]:
+        """处理原始数据为 numpy 数组格式"""
+        stock_context = {}
+        has_data = False
+        length = 0
+        
+        for tq_field, tdx_var in field_map.items():
+            if tq_field in raw_data and stock_code in raw_data[tq_field].columns:
+                series = raw_data[tq_field][stock_code].values
+                if len(series) > 0:
+                    stock_context[tdx_var] = series
+                    length = len(series)
+                    has_data = True
+        
+        if has_data and 'C' in stock_context:
+            # 补全缺失字段
+            for tdx_var in field_map.values():
+                if tdx_var not in stock_context:
+                    stock_context[tdx_var] = np.full(length, np.nan)
+            return stock_context
+        
+        return None
 
     def get_single_stock_data(
         self,
@@ -148,15 +263,34 @@ class TDXDataService:
         else:
             raise ValueError(f"未获取到股票 {stock_code} 的数据")
 
-    def get_stock_list(self) -> List[str]:
+    def get_stock_list(self, use_cache: bool = True, max_cache_age_days: int = 1) -> List[str]:
         """
         获取股票列表
+        
+        新增：支持本地缓存
+
+        Args:
+            use_cache: 是否使用缓存
+            max_cache_age_days: 缓存最大天数
 
         Returns:
             股票代码列表
         """
+        # 尝试从缓存获取
+        if use_cache and self._cache_manager:
+            cached = self._cache_manager.get_static_data_from_cache('stock_list', max_cache_age_days)
+            if cached and 'stock_list' in cached:
+                return cached['stock_list']
+        
+        # 从 TQ 获取
         try:
-            return tq.get_stock_list()
+            stock_list = tq.get_stock_list()
+            
+            # 保存到缓存
+            if use_cache and self._cache_manager:
+                self._cache_manager.save_static_data_to_cache('stock_list', {'stock_list': stock_list})
+            
+            return stock_list
         except Exception as e:
             raise RuntimeError(f"获取股票列表失败：{e}")
 
@@ -235,26 +369,45 @@ class TDXDataService:
         else:
             return {}
 
-    def get_extended_indicators(self, stock_list: List[str]) -> Dict[str, Dict[str, float]]:
+    def get_extended_indicators(self, stock_list: List[str], use_cache: bool = True) -> Dict[str, Dict[str, float]]:
         """
         获取扩展指标（换手率所需股本、PE、PB、市值等）
         由于 get_financial_data 权限限制，转而使用 get_gp_one_data 和 get_stock_info
+        
+        新增：支持本地缓存（股票基本信息缓存，衍生指标实时获取）
         """
         result = {}
+        stocks_need_info = []
         
-        # 1. 获取基础财务数据 (股本)
-        for stock in stock_list:
+        # 1. 尝试从缓存获取股票基本信息（股本等变动较少的数据）
+        if use_cache and self._cache_manager:
+            for stock in stock_list:
+                cached_info = self._get_cached_stock_info(stock)
+                if cached_info:
+                    result[stock] = cached_info
+                else:
+                    stocks_need_info.append(stock)
+        else:
+            stocks_need_info = stock_list
+        
+        # 2. 获取未缓存的股票基本信息
+        for stock in stocks_need_info:
             try:
                 info = tq.get_stock_info(stock)
                 if info:
-                    result[stock] = {
+                    stock_info = {
                         'CAPITAL': float(info.get('ActiveCapital', 0)) / 100.0, # 流通股本(手)
                         'TOTAL_SHARES': float(info.get('J_zgb', 0)) / 100.0,    # 总股本(手)
                     }
+                    result[stock] = stock_info
+                    
+                    # 保存到缓存
+                    if use_cache and self._cache_manager:
+                        self._save_stock_info_to_cache(stock, stock_info)
             except Exception:
                 continue
 
-        # 2. 获取实时衍生指标 (PE/PB/市值)
+        # 3. 获取实时衍生指标 (PE/PB/市值) - 这部分不缓存，实时获取
         try:
             # GO1:动态PE, GO3:PB, GO2:静态PE, GO4:TTM PE, GO41: 总市值
             go_fields = ['GO1', 'GO2', 'GO3', 'GO4', 'GO41'] 
@@ -270,6 +423,29 @@ class TDXDataService:
             pass
 
         return result
+    
+    def _get_cached_stock_info(self, stock_code: str) -> Optional[Dict[str, float]]:
+        """从缓存获取股票基本信息"""
+        if not self._cache_manager:
+            return None
+        
+        try:
+            cached = self._cache_manager.get_static_data_from_cache(f'stock_info_{stock_code}', max_age_days=7)
+            if cached:
+                return cached.get('info')
+        except Exception:
+            pass
+        return None
+    
+    def _save_stock_info_to_cache(self, stock_code: str, info: Dict[str, float]):
+        """保存股票基本信息到缓存"""
+        if not self._cache_manager:
+            return
+        
+        try:
+            self._cache_manager.save_static_data_to_cache(f'stock_info_{stock_code}', {'info': info})
+        except Exception:
+            pass
 
     def load_financial_data_to_cache(
         self,
@@ -325,9 +501,33 @@ class TDXDataService:
 _data_service_instance = None
 
 
-def get_data_service() -> TDXDataService:
-    """获取数据服务单例"""
+def get_data_service(enable_cache: bool = True, cache_dir: str = "cache") -> TDXDataService:
+    """
+    获取数据服务单例
+    
+    Args:
+        enable_cache: 是否启用缓存
+        cache_dir: 缓存目录
+    """
     global _data_service_instance
     if _data_service_instance is None:
-        _data_service_instance = TDXDataService()
+        _data_service_instance = TDXDataService(enable_cache=enable_cache, cache_dir=cache_dir)
     return _data_service_instance
+
+
+def clear_data_cache(cache_type: str = 'all'):
+    """
+    清空数据缓存
+    
+    Args:
+        cache_type: 'all', 'market', 'static'
+    """
+    cache_manager = get_cache_manager()
+    cache_manager.clear_disk_cache(cache_type)
+    cache_manager.clear_memory_cache()
+
+
+def get_cache_stats() -> dict:
+    """获取缓存统计信息"""
+    cache_manager = get_cache_manager()
+    return cache_manager.get_cache_stats()

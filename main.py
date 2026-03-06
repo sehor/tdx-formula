@@ -240,15 +240,19 @@ class TDXTkApp(ctk.CTk):
         self.HEADER_FONT = ("微软雅黑", 16, "bold")
         self.TITLE_FONT = ("微软雅黑", 22, "bold")
 
-        # 配色方案
-        self.COLOR_PRIMARY = "#1f538d"       # 主色调 - 深蓝
-        self.COLOR_PRIMARY_HOVER = "#2c6ba3"  # 悬停色
-        self.COLOR_ACCENT = "#4FC3F7"         # 强调色 - 亮蓝
-        self.COLOR_DANGER = "#d32f2f"         # 危险/删除 - 红色
-        self.COLOR_SUCCESS = "#388E3C"        # 成功 - 绿色
-        self.COLOR_SIDEBAR = "#1a1a2e"        # 侧边栏背景
-        self.COLOR_CARD = "#252542"           # 卡片背景
-        self.COLOR_BORDER = "#3a3a5c"         # 边框颜色
+        # 配色方案 - 更柔和的色调
+        self.COLOR_PRIMARY = "#5B7BA3"       # 主色调 - 柔和蓝灰
+        self.COLOR_PRIMARY_HOVER = "#6B8BB3"  # 悬停色
+        self.COLOR_ACCENT = "#7BA3C4"         # 强调色 - 柔和蓝
+        self.COLOR_DANGER = "#C4787A"         # 危险/删除 - 柔和红
+        self.COLOR_SUCCESS = "#6B9B7A"        # 成功 - 柔和绿
+        self.COLOR_SIDEBAR = "#2A2D3A"        # 侧边栏背景
+        self.COLOR_CARD = "#323545"           # 卡片背景
+        self.COLOR_BORDER = "#4A4D5C"         # 边框颜色
+        self.COLOR_BUTTON_RUN = "#5B8A72"     # 选股按钮 - 柔和绿
+        self.COLOR_BUTTON_RUN_HOVER = "#6B9A82"  # 选股按钮悬停
+        self.COLOR_BUTTON_PUSH = "#7B6BA3"    # 推送按钮 - 柔和紫
+        self.COLOR_BUTTON_PUSH_HOVER = "#8B7BB3" # 推送按钮悬停
 
         self.models_by_provider = ModelConfigService(MODEL_LIST_FILE).load()
         self.generator = FormulaGeneratorService(API_URL)
@@ -339,7 +343,7 @@ class TDXTkApp(ctk.CTk):
                                            fg_color=self.COLOR_CARD)
         self.content_frame.pack(side="left", fill="both", expand=True)
 
-        # 页面内容区（滚动）
+        # 页面内容区（可滚动）- 包含所有内容
         self.canvas = ctk.CTkScrollableFrame(
             self.content_frame,
             fg_color="transparent",
@@ -351,11 +355,11 @@ class TDXTkApp(ctk.CTk):
         self._create_ai_page()
         self._create_builder_page()
 
-        # 执行区域放在侧边栏底部
-        self._build_execution_area()
-
         # 默认显示 AI 页面
         self._switch_page("ai")
+
+        # 选股结果和推送区域（放在canvas内底部，随页面滚动）
+        self._build_execution_area()
 
     def _switch_page(self, page: str):
         """切换页面显示。"""
@@ -390,6 +394,11 @@ class TDXTkApp(ctk.CTk):
         else:
             self.ai_page_frame.pack_forget()
             self.builder_page_frame.pack(fill="x", pady=(0, 20))
+
+        # 确保执行区域始终在底部
+        if hasattr(self, 'exec_frame'):
+            self.exec_frame.pack_forget()
+            self.exec_frame.pack(fill="x", pady=(20, 0))
 
     def _create_ai_page(self):
         """创建 智能生成。"""
@@ -448,11 +457,11 @@ class TDXTkApp(ctk.CTk):
         ).pack(fill="x", padx=15, pady=(0, 10))
 
         self.strategy_text = ctk.CTkTextbox(
-            input_card, height=120, font=self.CODE_FONT,
+            input_card, height=60, font=self.CODE_FONT,
             border_width=1, border_color=self.COLOR_BORDER,
             corner_radius=8
         )
-        self.strategy_text.pack(fill="x", padx=15, pady=(0, 15))
+        self.strategy_text.pack(fill="x", padx=15, pady=(0, 12))
 
         # 生成按钮
         gen_btn = ctk.CTkButton(
@@ -481,11 +490,11 @@ class TDXTkApp(ctk.CTk):
         ).pack(fill="x", padx=15, pady=(12, 8))
 
         self.ai_formula_text = ctk.CTkTextbox(
-            formula_card, height=100, font=self.CODE_FONT,
+            formula_card, height=50, font=self.CODE_FONT,
             border_width=1, border_color=self.COLOR_BORDER,
             corner_radius=8
         )
-        self.ai_formula_text.pack(fill="x", padx=15, pady=(0, 12))
+        self.ai_formula_text.pack(fill="x", padx=15, pady=(0, 10))
 
         # 周期选择行
         period_row = ctk.CTkFrame(formula_card, fg_color="transparent")
@@ -500,6 +509,20 @@ class TDXTkApp(ctk.CTk):
         )
         self.period_cb.set("日线")
         self.period_cb.pack(side="left", padx=(10, 0))
+
+        # 进行选股按钮
+        self.run_button_ai = ctk.CTkButton(
+            period_row,
+            text="▶ 进行选股",
+            command=self.run_strategy,
+            font=self.UI_FONT,
+            fg_color=self.COLOR_BUTTON_RUN,
+            hover_color=self.COLOR_BUTTON_RUN_HOVER,
+            width=120,
+            height=32,
+            corner_radius=6
+        )
+        self.run_button_ai.pack(side="left", padx=(20, 0))
 
         # 周期映射：中文 -> 英文
         self.period_map = {
@@ -536,9 +559,9 @@ class TDXTkApp(ctk.CTk):
 
         # 条件容器（可滚动）
         self.conditions_container = ctk.CTkScrollableFrame(
-            conditions_card, height=200, fg_color="transparent"
+            conditions_card, height=100, fg_color="transparent"
         )
-        self.conditions_container.pack(fill="x", padx=15, pady=(0, 15))
+        self.conditions_container.pack(fill="x", padx=15, pady=(0, 10))
 
         # 按钮行
         btn_row = ctk.CTkFrame(conditions_card, fg_color="transparent")
@@ -551,7 +574,7 @@ class TDXTkApp(ctk.CTk):
             font=self.UI_FONT,
             fg_color=self.COLOR_SUCCESS,
             hover_color="#45a049",
-            height=36,
+            height=32,
             corner_radius=8
         ).pack(side="left")
 
@@ -562,7 +585,7 @@ class TDXTkApp(ctk.CTk):
             font=self.UI_FONT,
             fg_color=self.COLOR_PRIMARY,
             hover_color=self.COLOR_PRIMARY_HOVER,
-            height=36,
+            height=32,
             corner_radius=8
         ).pack(side="left", padx=10)
 
@@ -580,11 +603,11 @@ class TDXTkApp(ctk.CTk):
         ).pack(fill="x", padx=15, pady=(12, 8))
 
         self.condition_formula_text = ctk.CTkTextbox(
-            formula_card, height=100, font=self.CODE_FONT,
+            formula_card, height=50, font=self.CODE_FONT,
             border_width=1, border_color=self.COLOR_BORDER,
             corner_radius=8
         )
-        self.condition_formula_text.pack(fill="x", padx=15, pady=(0, 12))
+        self.condition_formula_text.pack(fill="x", padx=15, pady=(0, 10))
 
         # 周期选择行
         period_row = ctk.CTkFrame(formula_card, fg_color="transparent")
@@ -600,6 +623,20 @@ class TDXTkApp(ctk.CTk):
         self.period_cb.set("日线")
         self.period_cb.pack(side="left", padx=(10, 0))
 
+        # 进行选股按钮
+        self.run_button_builder = ctk.CTkButton(
+            period_row,
+            text="▶ 进行选股",
+            command=self.run_strategy,
+            font=self.UI_FONT,
+            fg_color=self.COLOR_BUTTON_RUN,
+            hover_color=self.COLOR_BUTTON_RUN_HOVER,
+            width=120,
+            height=32,
+            corner_radius=6
+        )
+        self.run_button_builder.pack(side="left", padx=(20, 0))
+
         # 周期映射：中文 -> 英文
         self.period_map = {
             "日线": "1d", "周线": "1w", "月线": "1m",
@@ -607,98 +644,76 @@ class TDXTkApp(ctk.CTk):
         }
 
     def _build_execution_area(self):
-        """构建执行区域（底部固定区域）。"""
-        # 使用侧边栏底部固定区域，而不是放在滚动内容区
-        exec_sidebar = ctk.CTkFrame(self.sidebar, fg_color="transparent")
-        exec_sidebar.pack(side="bottom", fill="x", padx=12, pady=(0, 15))
+        """构建执行区域（选股结果和推送区域，放在canvas内随页面滚动）。"""
+        # 执行区域容器（放在canvas内）
+        self.exec_frame = ctk.CTkFrame(self.canvas, fg_color="transparent")
+        self.exec_frame.pack(fill="x", pady=(20, 0))
 
-        # 推送至板块输入
-        block_frame = ctk.CTkFrame(exec_sidebar, fg_color=self.COLOR_CARD,
-                                    corner_radius=8)
-        block_frame.pack(fill="x", pady=(0, 10))
+        # 推送区域（放在选股结果上方）
+        push_frame = ctk.CTkFrame(self.exec_frame, fg_color=self.COLOR_CARD,
+                                   corner_radius=10)
+        push_frame.pack(fill="x", pady=(0, 10))
 
         ctk.CTkLabel(
-            block_frame,
-            text="📂 推送至板块",
-            font=("微软雅黑", 10),
-            text_color="#aaa"
-        ).pack(fill="x", padx=12, pady=(10, 5))
+            push_frame,
+            text="📂 推送至通达信板块",
+            font=self.UI_FONT,
+            text_color=self.COLOR_ACCENT,
+            anchor="w"
+        ).pack(fill="x", padx=15, pady=(10, 8))
+
+        # 板块名称输入和推送按钮行
+        push_row = ctk.CTkFrame(push_frame, fg_color="transparent")
+        push_row.pack(fill="x", padx=15, pady=(0, 10))
 
         self.block_entry = ctk.CTkEntry(
-            block_frame,
+            push_row,
             font=self.UI_FONT,
             border_color=self.COLOR_BORDER,
             corner_radius=6,
-            height=32
+            height=32,
+            width=200
         )
-        self.block_entry.insert(0, "我的选股 -1")
-        self.block_entry.pack(fill="x", padx=12, pady=(0, 10))
-
-        # 运行按钮
-        self.run_button = ctk.CTkButton(
-            exec_sidebar,
-            text="▶️ 进行选股",
-            command=self.run_strategy,
-            font=self.UI_FONT,
-            fg_color=self.COLOR_SUCCESS,
-            hover_color="#45a049",
-            height=40,
-            corner_radius=8
-        )
-        self.run_button.pack(fill="x", pady=(0, 10))
-
-        # 进度条
-        self.progress = ctk.CTkProgressBar(exec_sidebar, corner_radius=6,
-                                            progress_color=self.COLOR_ACCENT)
-        self.progress.pack(fill="x", pady=(0, 8))
-        self.progress.set(0)
-
-        # 状态栏
-        self.status_label = ctk.CTkLabel(
-            exec_sidebar,
-            textvariable=self.status_var,
-            font=self.UI_FONT,
-            text_color="#888",
-            anchor="center"
-        )
-        self.status_label.pack(fill="x", pady=(0, 15))
+        self.block_entry.insert(0, "我的选股")
+        self.block_entry.pack(side="left", padx=(0, 10))
 
         # 推送按钮
         self.push_button = ctk.CTkButton(
-            exec_sidebar,
+            push_row,
             text="📤 推送到通达信",
             command=self.push_selected_stocks,
             font=self.UI_FONT,
-            fg_color=self.COLOR_DANGER,
-            hover_color="#c62828",
-            height=40,
-            corner_radius=8
+            fg_color=self.COLOR_BUTTON_PUSH,
+            hover_color=self.COLOR_BUTTON_PUSH_HOVER,
+            height=32,
+            width=140,
+            corner_radius=6
         )
-        self.push_button.pack(fill="x", pady=(0, 10))
+        self.push_button.pack(side="left")
         self.push_button.configure(state="disabled")
 
-        # 分隔线
-        separator = ctk.CTkFrame(exec_sidebar, height=2, fg_color=self.COLOR_BORDER)
-        separator.pack(fill="x", pady=(10, 0))
+        # 选股结果区域
+        result_frame = ctk.CTkFrame(self.exec_frame, fg_color="transparent")
+        result_frame.pack(fill="x")
 
         # 选股结果列表标题
         list_header = ctk.CTkLabel(
-            exec_sidebar,
+            result_frame,
             text="📊 选股结果",
             font=self.HEADER_FONT,
             text_color=self.COLOR_ACCENT,
             anchor="w"
         )
-        list_header.pack(fill="x", pady=(15, 10))
+        list_header.pack(fill="x", pady=(0, 10))
 
-        # 选股结果列表（使用可滚动区域）
-        list_frame = ctk.CTkFrame(exec_sidebar, fg_color=self.COLOR_CARD,
+        # 选股结果列表
+        list_frame = ctk.CTkFrame(result_frame, fg_color=self.COLOR_CARD,
                                    corner_radius=10)
-        list_frame.pack(fill="both", expand=True)
+        list_frame.pack(fill="x", pady=(0, 10))
 
         columns = ("stock_code", "name", "high", "low", "open", "pct_change")
         self.selected_tree = ttk.Treeview(
-            list_frame, columns=columns, show="headings", height=8
+            list_frame, columns=columns, show="headings", height=6
         )
         self.selected_tree.heading("stock_code", text="代码")
         self.selected_tree.heading("name", text="名称")
@@ -714,12 +729,30 @@ class TDXTkApp(ctk.CTk):
         self.selected_tree.column("open", width=65, anchor="e")
         self.selected_tree.column("pct_change", width=75, anchor="e")
 
-        self.selected_tree.pack(side="left", fill="both", expand=True, padx=10, pady=10)
+        self.selected_tree.pack(side="left", fill="x", expand=True, padx=10, pady=10)
 
         tree_scroll = ttk.Scrollbar(list_frame, orient="vertical",
                                      command=self.selected_tree.yview)
         tree_scroll.pack(side="right", fill="y", pady=10)
         self.selected_tree.configure(yscrollcommand=tree_scroll.set)
+
+        # 进度条和状态栏
+        status_frame = ctk.CTkFrame(self.exec_frame, fg_color="transparent")
+        status_frame.pack(fill="x", pady=(5, 0))
+
+        self.progress = ctk.CTkProgressBar(status_frame, corner_radius=6,
+                                            progress_color=self.COLOR_ACCENT, height=4)
+        self.progress.pack(fill="x", pady=(0, 6))
+        self.progress.set(0)
+
+        self.status_label = ctk.CTkLabel(
+            status_frame,
+            textvariable=self.status_var,
+            font=("微软雅黑", 10),
+            text_color="#888",
+            anchor="center"
+        )
+        self.status_label.pack(fill="x")
 
     def _init_provider_and_model(self):
         """初始化模型下拉数据。"""
@@ -993,6 +1026,37 @@ class TDXTkApp(ctk.CTk):
             self._set_status(f"条件公式生成失败：{ex}")
             self._show_error(f"条件公式生成失败：{ex}")
 
+    def _set_running_state(self, is_running: bool):
+        """设置运行状态，更新按钮和UI。"""
+        self._is_running = is_running
+        if is_running:
+            # 禁用所有选股按钮，显示运行中
+            self.run_button_ai.configure(
+                state="disabled",
+                text="⏳ 运行中...",
+                fg_color="#6B7B6B"  # 灰色表示禁用
+            )
+            self.run_button_builder.configure(
+                state="disabled",
+                text="⏳ 运行中...",
+                fg_color="#6B7B6B"
+            )
+            self.push_button.configure(state="disabled")
+        else:
+            # 恢复按钮状态
+            self.run_button_ai.configure(
+                state="normal",
+                text="▶ 进行选股",
+                fg_color=self.COLOR_BUTTON_RUN
+            )
+            self.run_button_builder.configure(
+                state="normal",
+                text="▶ 进行选股",
+                fg_color=self.COLOR_BUTTON_RUN
+            )
+            if self.latest_selected_stocks:
+                self.push_button.configure(state="normal")
+
     def run_strategy(self):
         """启动选股执行线程。"""
         if self._is_running:
@@ -1007,9 +1071,7 @@ class TDXTkApp(ctk.CTk):
         period_cn = self.period_cb.get().strip()
         period = self.period_map.get(period_cn, "1d")
 
-        self._is_running = True
-        self.run_button.configure(state="disabled")
-        self.push_button.configure(state="disabled")
+        self._set_running_state(True)
         self.progress.set(0)
         self._set_status("选股中...")
 
@@ -1045,8 +1107,7 @@ class TDXTkApp(ctk.CTk):
         if not block_name:
             self._show_error("请输入板块名称")
             return
-        self.run_button.configure(state="disabled")
-        self.push_button.configure(state="disabled")
+        self.push_button.configure(state="disabled", text="⏳ 推送中...")
         self._set_status("正在推送到通达信...")
         try:
             self.runner.push_to_block(block_name, self.latest_selected_stocks)
@@ -1056,9 +1117,7 @@ class TDXTkApp(ctk.CTk):
             self._set_status(f"推送失败：{ex}")
             self._show_error(f"推送失败：{ex}")
         finally:
-            self.run_button.configure(state="normal")
-            if self.latest_selected_stocks:
-                self.push_button.configure(state="normal")
+            self.push_button.configure(state="normal", text="📤 推送到通达信")
 
     def _refresh_selected_list(self, rows: list[dict]):
         for item in self.selected_tree.get_children():
@@ -1104,13 +1163,11 @@ class TDXTkApp(ctk.CTk):
                 self.progress.set(1.0)
                 if selected:
                     self._set_status(f"选股完成：选出 {len(selected)} 只股票，失败 {failed_count} 只，可进行推送")
-                    self.push_button.configure(state="normal")
                     self._show_info(f"选股完成：选出 {len(selected)} 只，请点击'推送到通达信'")
                 else:
-                    self.push_button.configure(state="disabled")
                     self._set_status(f"选股完成：未选出股票，失败 {failed_count} 只，无法推送")
                     self._show_info("选股完成，未选出符合条件的股票，无法推送")
-                self._is_running = False
+                self._set_running_state(False)
                 keep_polling = False
             elif msg_type == "error":
                 _, error = msg
@@ -1118,18 +1175,15 @@ class TDXTkApp(ctk.CTk):
                 self.latest_selected_stocks = []
                 self.latest_selected_details = []
                 self._refresh_selected_list([])
-                self.push_button.configure(state="disabled")
                 self._set_status(f"选股失败：{error}")
                 self._show_error(f"选股失败：{error}")
-                self._is_running = False
+                self._set_running_state(False)
                 keep_polling = False
 
         if self._is_running:
             self.after(100, self._poll_worker_messages)
         else:
-            self.run_button.configure(state="normal")
-            if self.latest_selected_stocks:
-                self.push_button.configure(state="normal")
+            # 清理队列
             while True:
                 try:
                     self._worker_queue.get_nowait()
