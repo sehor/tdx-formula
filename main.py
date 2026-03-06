@@ -9,14 +9,18 @@ from tkinter import ttk
 
 import customtkinter as ctk
 import requests
+from dotenv import load_dotenv
+from openai import OpenAI
+import httpx
 
-
+# 加载 .env 环境变量
+load_dotenv()
 
 current_dir = os.path.dirname(os.path.abspath(__file__))
 if current_dir not in sys.path:
     sys.path.append(current_dir)
 
-API_URL = "http://localhost:8003/llm/api/v1/chat/completions"
+API_URL = "https://api.deepseek.com"  # 默认改用 deepseek
 MODEL_LIST_FILE = os.path.join(current_dir, "provider-model_list.json")
 
 IMPORT_ERROR = None
@@ -76,21 +80,51 @@ class FormulaGeneratorService:
 
     def generate(self, strategy: str, provider: str, model: str) -> str:
         """调用 LLM 生成公式。"""
-        payload = {
-            "provider": provider,
-            "model": model,
-            "messages": [
-                {"role": "system", "content": self.system_prompt},
-                {"role": "user", "content": strategy},
-            ],
-            "temperature": 0.1,
-            "max_tokens": 1024,
-            "stream": False,
-        }
-        response = requests.post(self.api_url, json=payload, timeout=60)
-        response.raise_for_status()
-        result = response.json()
-        content = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+        # 如果是 deepseek 且有 key，使用 OpenAI SDK 访问
+        api_key = os.environ.get('DEEPSEEK_API_KEY')
+        base_url = os.environ.get('DEEPSEEK_API_BASE_URL', self.api_url)
+
+        if provider == "deepseek" and api_key:
+            try:
+                client = OpenAI(
+                    api_key=api_key,
+                    base_url=base_url,
+                    http_client=httpx.Client()
+                )
+                response = client.chat.completions.create(
+                    model=model,
+                    messages=[
+                        {"role": "system", "content": self.system_prompt},
+                        {"role": "user", "content": strategy},
+                    ],
+                    temperature=0.1,
+                    max_tokens=1024,
+                    stream=False,
+                )
+                content = response.choices[0].message.content
+            except Exception as ex:
+                raise RuntimeError(f"DeepSeek 接口调用失败: {ex}") from ex
+        else:
+            # 原有的 requests 方式 (兜底)
+            payload = {
+                "provider": provider,
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": self.system_prompt},
+                    {"role": "user", "content": strategy},
+                ],
+                "temperature": 0.1,
+                "max_tokens": 1024,
+                "stream": False,
+            }
+            try:
+                response = requests.post(self.api_url, json=payload, timeout=60)
+                response.raise_for_status()
+                result = response.json()
+                content = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+            except Exception as ex:
+                raise RuntimeError(f"AI 接口调用失败: {ex}") from ex
+
         formula = content.replace("```python", "").replace("```", "").strip()
         if not formula:
             raise ValueError("模型返回为空，未生成公式")
@@ -417,7 +451,7 @@ class TDXTkApp(ctk.CTk):
         # 模型选择行
         model_row = ctk.CTkFrame(self.ai_page_frame, fg_color=self.COLOR_CARD,
                                   corner_radius=10)
-        model_row.pack(fill="x", pady=(0, 15))
+        # model_row.pack(fill="x", pady=(0, 15)) # 隐藏
 
         ctk.CTkLabel(model_row, text="🤖 智能引擎", font=self.UI_FONT,
                       text_color="#aaa").pack(side="left", padx=15, pady=12)
@@ -760,8 +794,14 @@ class TDXTkApp(ctk.CTk):
         if not providers:
             raise RuntimeError("未找到可用模型配置")
         self.provider_cb.configure(values=providers)
-        self.provider_cb.set(providers[0])
-        self._apply_models(providers[0])
+        
+        # 默认使用 deepseek
+        if "deepseek" in providers:
+            self.provider_cb.set("deepseek")
+            self._apply_models("deepseek")
+        else:
+            self.provider_cb.set(providers[0])
+            self._apply_models(providers[0])
 
     def _apply_models(self, provider: str):
         """根据 Provider 刷新模型列表。"""
@@ -957,11 +997,11 @@ class TDXTkApp(ctk.CTk):
         if not strategy:
             self._show_error("请输入选股策略")
             return
-        provider = self.provider_cb.get().strip()
-        model = self.model_cb.get().strip()
-        if not provider or not model:
-            self._show_error("请选择 Provider 和 Model")
-            return
+            
+        # 默认从下拉框获取（界面已隐藏，使用初始化时的默认值）
+        provider = self.provider_cb.get().strip() or "deepseek"
+        model = self.model_cb.get().strip() or "deepseek-chat"
+        
         self._set_status("正在请求 AI 生成公式...")
         try:
             formula = self.generator.generate(strategy, provider, model)

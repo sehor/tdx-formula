@@ -2,3 +2,7 @@ requests
 pyperclip
 pandas
 numpy
+python-dotenv
+openai
+httpx
+customtkinter
