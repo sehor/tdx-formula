@@ -24,23 +24,44 @@ API_URL = "https://api.deepseek.com"  # 默认改用 deepseek
 MODEL_LIST_FILE = os.path.join(current_dir, "provider-model_list.json")
 
 IMPORT_ERROR = None
+TQ_DLL_ERROR = None
 
 try:
     from tdx_tq.tdx_condition_builder import TDXConditionBuilder
     from tdx_tq.tdx_executor import TDXExecutor
-    from tdx_tq.tqcenter import tq
-except ImportError:
+    from tdx_tq.tqcenter import tq, _DLL_LOAD_ERROR as TQ_DLL_ERROR
+    from tdx_tq.settings_manager import load_settings, save_settings
+except Exception:
     try:
         from tdx_condition_builder import TDXConditionBuilder
         from tdx_executor import TDXExecutor
         import tqcenter
+        from settings_manager import load_settings, save_settings
 
         tq = tqcenter.tq
-    except ImportError as ex:
+        TQ_DLL_ERROR = getattr(tqcenter, '_DLL_LOAD_ERROR', None)
+    except Exception as ex:
         IMPORT_ERROR = ex
         TDXConditionBuilder = None
         TDXExecutor = None
         tq = None
+        # 兜底：直接提供基础实现
+        import json as _json
+
+        def load_settings() -> dict:  # type: ignore[misc]
+            _f = os.path.join(current_dir, "settings.json")
+            if os.path.exists(_f):
+                try:
+                    with open(_f, "r", encoding="utf-8") as _fp:
+                        return _json.load(_fp)
+                except Exception:
+                    pass
+            return {"dll_path": r"D:\program files\tdx\PYPlugins\TPythClient.dll"}
+
+        def save_settings(settings: dict) -> None:  # type: ignore[misc]
+            _f = os.path.join(current_dir, "settings.json")
+            with open(_f, "w", encoding="utf-8") as _fp:
+                _json.dump(settings, _fp, ensure_ascii=False, indent=2)
 
 
 class ModelConfigService:
@@ -290,9 +311,9 @@ class TDXTkApp(ctk.CTk):
 
         self.models_by_provider = ModelConfigService(MODEL_LIST_FILE).load()
         self.generator = FormulaGeneratorService(API_URL)
-        self.builder = TDXConditionBuilder()
-        self.executor = TDXExecutor()
-        self.runner = StrategyRunnerService(self.executor)
+        self.builder = TDXConditionBuilder() if TDXConditionBuilder is not None else None
+        self.executor = TDXExecutor() if TDXExecutor is not None else None
+        self.runner = StrategyRunnerService(self.executor) if self.executor is not None else None
 
         self._is_running = False
         self._worker_queue: queue.Queue = queue.Queue()
@@ -302,11 +323,16 @@ class TDXTkApp(ctk.CTk):
         self.latest_selected_details: list[dict] = []
         self.latest_failed_count = 0
         self.status_var = tk.StringVar(value="就绪")
-        self.current_page = "ai"  # 当前页面：ai / builder
+        self.current_page = "ai"  # 当前页面：ai / builder / settings
 
         self._build_layout()
         self._init_provider_and_model()
         self._init_condition_row()
+
+        # 若 DLL 未加载，自动导航到设置页并在状态栏提示
+        if TQ_DLL_ERROR is not None or IMPORT_ERROR is not None:
+            _err = TQ_DLL_ERROR or IMPORT_ERROR
+            self.after(200, lambda: self._on_dll_not_available(str(_err)))
 
     def _build_layout(self):
         """构建主界面布局 - 左侧边栏 + 右侧内容区。"""
@@ -360,6 +386,21 @@ class TDXTkApp(ctk.CTk):
         )
         self.builder_nav_btn.pack(fill="x", pady=(0, 12))
 
+        # 设置按钮
+        self.settings_nav_btn = ctk.CTkButton(
+            nav_frame,
+            text="⚙ 设置",
+            font=("微软雅黑", 13),
+            height=50,
+            corner_radius=10,
+            command=lambda: self._switch_page("settings"),
+            fg_color="transparent",
+            hover_color="#2a3a4a",
+            border_width=2,
+            border_color=self.COLOR_BORDER
+        )
+        self.settings_nav_btn.pack(fill="x", pady=(0, 12))
+
         # 侧边栏底部信息
         version_frame = ctk.CTkFrame(self.sidebar, fg_color="transparent")
         version_frame.pack(side="bottom", pady=25)
@@ -388,6 +429,7 @@ class TDXTkApp(ctk.CTk):
         # 创建页面（周期选择放在页面内）
         self._create_ai_page()
         self._create_builder_page()
+        self._create_settings_page()
 
         # 默认显示 AI 页面
         self._switch_page("ai")
@@ -399,40 +441,35 @@ class TDXTkApp(ctk.CTk):
         """切换页面显示。"""
         self.current_page = page
 
-        # 重置按钮样式
-        if page == "ai":
-            self.ai_nav_btn.configure(
-                fg_color=self.COLOR_PRIMARY,
-                border_width=0
-            )
-            self.builder_nav_btn.configure(
-                fg_color="transparent",
-                border_width=2,
-                border_color=self.COLOR_BORDER
-            )
-        else:
-            self.ai_nav_btn.configure(
-                fg_color="transparent",
-                border_width=2,
-                border_color=self.COLOR_BORDER
-            )
-            self.builder_nav_btn.configure(
-                fg_color=self.COLOR_PRIMARY,
-                border_width=0
-            )
+        # 重置所有导航按钮样式
+        inactive_cfg = dict(fg_color="transparent", border_width=2, border_color=self.COLOR_BORDER)
+        active_cfg = dict(fg_color=self.COLOR_PRIMARY, border_width=0)
 
-        # 显示对应页面，隐藏另一个
+        self.ai_nav_btn.configure(**(active_cfg if page == "ai" else inactive_cfg))
+        self.builder_nav_btn.configure(**(active_cfg if page == "builder" else inactive_cfg))
+        self.settings_nav_btn.configure(**(active_cfg if page == "settings" else inactive_cfg))
+
+        # 显示对应页面，隐藏其他
         if page == "ai":
             self.ai_page_frame.pack(fill="x", pady=(0, 20))
             self.builder_page_frame.pack_forget()
-        else:
+            self.settings_page_frame.pack_forget()
+        elif page == "builder":
             self.ai_page_frame.pack_forget()
             self.builder_page_frame.pack(fill="x", pady=(0, 20))
+            self.settings_page_frame.pack_forget()
+        else:  # settings
+            self.ai_page_frame.pack_forget()
+            self.builder_page_frame.pack_forget()
+            self.settings_page_frame.pack(fill="x", pady=(0, 20))
 
-        # 确保执行区域始终在底部
+        # 执行区域仅在非设置页显示
         if hasattr(self, 'exec_frame'):
-            self.exec_frame.pack_forget()
-            self.exec_frame.pack(fill="x", pady=(20, 0))
+            if page == "settings":
+                self.exec_frame.pack_forget()
+            else:
+                self.exec_frame.pack_forget()
+                self.exec_frame.pack(fill="x", pady=(20, 0))
 
     def _create_ai_page(self):
         """创建 智能生成。"""
@@ -498,7 +535,7 @@ class TDXTkApp(ctk.CTk):
         self.strategy_text.pack(fill="x", padx=15, pady=(0, 12))
 
         # 生成按钮
-        gen_btn = ctk.CTkButton(
+        self.gen_btn_ai = ctk.CTkButton(
             input_card,
             text="✨ 生成通达信选股公式",
             command=self.generate_formula_with_ai,
@@ -508,7 +545,7 @@ class TDXTkApp(ctk.CTk):
             height=40,
             corner_radius=8
         )
-        gen_btn.pack(anchor="w", padx=15, pady=(0, 15))
+        self.gen_btn_ai.pack(anchor="w", padx=15, pady=(0, 15))
 
         # 公式显示区
         formula_card = ctk.CTkFrame(self.ai_page_frame, fg_color=self.COLOR_CARD,
@@ -677,6 +714,157 @@ class TDXTkApp(ctk.CTk):
             "5 分钟": "5m", "15 分钟": "15m", "30 分钟": "30m", "60 分钟": "60m"
         }
 
+    def _create_settings_page(self):
+        """创建设置页面。"""
+        self.settings_page_frame = ctk.CTkFrame(self.canvas, fg_color="transparent")
+
+        # 页面标题
+        ctk.CTkLabel(
+            self.settings_page_frame,
+            text="系统设置",
+            font=self.HEADER_FONT,
+            text_color=self.COLOR_ACCENT,
+            anchor="w"
+        ).pack(fill="x", pady=(0, 20))
+
+        # DLL 路径设置卡片
+        dll_card = ctk.CTkFrame(self.settings_page_frame, fg_color=self.COLOR_CARD, corner_radius=10)
+        dll_card.pack(fill="x", pady=(0, 15))
+
+        ctk.CTkLabel(
+            dll_card,
+            text="📦 通达信插件 DLL 路径",
+            font=self.UI_FONT,
+            text_color=self.COLOR_ACCENT,
+            anchor="w"
+        ).pack(fill="x", padx=15, pady=(15, 6))
+
+        # DLL 连接错误提示标签（默认隐藏，仅在 DLL 加载失败时显示）
+        self.dll_error_label = ctk.CTkLabel(
+            dll_card,
+            text="",
+            font=("微软雅黑", 10),
+            text_color=self.COLOR_DANGER,
+            anchor="w",
+            justify="left",
+            wraplength=600,
+        )
+        self.dll_error_label.pack(fill="x", padx=15, pady=(0, 6))
+
+        ctk.CTkLabel(
+            dll_card,
+            text="TPythClient.dll 通常位于通达信安装目录的 PYPlugins 子文件夹下。\n"
+                 "修改后需重启程序才能生效。",
+            font=("微软雅黑", 10),
+            text_color="#888",
+            anchor="w",
+            justify="left"
+        ).pack(fill="x", padx=15, pady=(0, 10))
+
+        # 路径输入行
+        dll_input_row = ctk.CTkFrame(dll_card, fg_color="transparent")
+        dll_input_row.pack(fill="x", padx=15, pady=(0, 15))
+
+        self.dll_path_entry = ctk.CTkEntry(
+            dll_input_row,
+            font=self.CODE_FONT,
+            border_color=self.COLOR_BORDER,
+            corner_radius=6,
+            height=36,
+            placeholder_text=r"例：D:\program files\tdx\PYPlugins\TPythClient.dll"
+        )
+        self.dll_path_entry.pack(side="left", fill="x", expand=True, padx=(0, 10))
+
+        # 填入当前已保存的路径
+        try:
+            _current_path = load_settings().get("dll_path", "")
+        except Exception:
+            _current_path = ""
+        if _current_path:
+            self.dll_path_entry.insert(0, _current_path)
+
+        # 浏览按钮
+        ctk.CTkButton(
+            dll_input_row,
+            text="📂 浏览",
+            width=90,
+            height=36,
+            font=self.UI_FONT,
+            fg_color=self.COLOR_PRIMARY,
+            hover_color=self.COLOR_PRIMARY_HOVER,
+            corner_radius=6,
+            command=self._browse_dll_path
+        ).pack(side="left")
+
+        # 保存按钮行
+        save_row = ctk.CTkFrame(dll_card, fg_color="transparent")
+        save_row.pack(fill="x", padx=15, pady=(0, 15))
+
+        ctk.CTkButton(
+            save_row,
+            text="💾 保存设置",
+            height=38,
+            font=self.UI_FONT,
+            fg_color=self.COLOR_BUTTON_RUN,
+            hover_color=self.COLOR_BUTTON_RUN_HOVER,
+            corner_radius=8,
+            command=self._save_settings
+        ).pack(side="left")
+
+        # 提示标签
+        self.settings_status_label = ctk.CTkLabel(
+            save_row,
+            text="",
+            font=("微软雅黑", 10),
+            text_color=self.COLOR_SUCCESS,
+            anchor="w"
+        )
+        self.settings_status_label.pack(side="left", padx=(15, 0))
+
+    def _on_dll_not_available(self, error_msg: str):
+        """DLL 未加载时自动跳设置页并展示提示。"""
+        self._switch_page("settings")
+        # 在设置页显示醒目的错误提示
+        if hasattr(self, "dll_error_label"):
+            self.dll_error_label.configure(
+                text=f"⚠ TQ接口未连接：{error_msg}\n请配置正确的 TPythClient.dll 路径后重启程序。",
+                text_color=self.COLOR_DANGER,
+            )
+        # 同步更新状态栏
+        self._set_status(f"TQ接口未连接，请在「设置」页配置 DLL 路径后重启")
+
+    def _browse_dll_path(self):
+        """弹出文件选择对话框，选择 DLL 文件。"""
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(
+            title="选择 TPythClient.dll",
+            filetypes=[("DLL 文件", "*.dll"), ("所有文件", "*.*")],
+            initialdir=r"D:\program files\tdx\PYPlugins"
+        )
+        if path:
+            self.dll_path_entry.delete(0, "end")
+            self.dll_path_entry.insert(0, path)
+
+    def _save_settings(self):
+        """保存用户设置到 settings.json。"""
+        dll_path = self.dll_path_entry.get().strip()
+        if not dll_path:
+            self._show_error("DLL 路径不能为空")
+            return
+        try:
+            current = load_settings()
+            current["dll_path"] = dll_path
+            save_settings(current)
+            self.settings_status_label.configure(
+                text="✅ 保存成功，重启程序后生效",
+                text_color=self.COLOR_SUCCESS
+            )
+        except Exception as ex:
+            self.settings_status_label.configure(
+                text=f"❌ 保存失败：{ex}",
+                text_color=self.COLOR_DANGER
+            )
+
     def _build_execution_area(self):
         """构建执行区域（选股结果和推送区域，放在canvas内随页面滚动）。"""
         # 执行区域容器（放在canvas内）
@@ -841,7 +1029,7 @@ class TDXTkApp(ctk.CTk):
         field_cb = ctk.CTkComboBox(
             row_frame,
             width=140,
-            values=self.builder.get_available_fields(),
+            values=self.builder.get_available_fields() if self.builder else [],
         )
         field_cb.pack(side="left", padx=(0, 6))
 
@@ -849,7 +1037,7 @@ class TDXTkApp(ctk.CTk):
         op_cb = ctk.CTkComboBox(
             row_frame,
             width=80,
-            values=self.builder.get_available_operators(),
+            values=self.builder.get_available_operators() if self.builder else [],
         )
         op_cb.pack(side="left", padx=(0, 6))
 
@@ -997,12 +1185,15 @@ class TDXTkApp(ctk.CTk):
         if not strategy:
             self._show_error("请输入选股策略")
             return
-            
+
         # 默认从下拉框获取（界面已隐藏，使用初始化时的默认值）
         provider = self.provider_cb.get().strip() or "deepseek"
         model = self.model_cb.get().strip() or "deepseek-chat"
-        
+
         self._set_status("正在请求 AI 生成公式...")
+        self.gen_btn_ai.configure(state="disabled", text="⏳ 正在生成...")
+        self.update()
+
         try:
             formula = self.generator.generate(strategy, provider, model)
             self.ai_formula_text.delete("1.0", "end")
@@ -1013,6 +1204,8 @@ class TDXTkApp(ctk.CTk):
         except Exception as ex:
             self._set_status(f"生成失败：{ex}")
             self._show_error(f"生成失败：{ex}")
+        finally:
+            self.gen_btn_ai.configure(state="normal", text="✨ 生成通达信选股公式")
 
     def fill_test_formula(self):
         """填充示例公式。"""
@@ -1024,6 +1217,10 @@ class TDXTkApp(ctk.CTk):
 
     def build_formula_by_conditions(self):
         """按条件组合生成公式。"""
+        if self.builder is None:
+            self._show_error("TQ接口未连接，请先在「设置」页面配置正确的 TPythClient.dll 路径后重启程序")
+            self._switch_page("settings")
+            return
         data = []
         for row in self.condition_rows:
             field = row["field_cb"].get().strip()
@@ -1102,6 +1299,10 @@ class TDXTkApp(ctk.CTk):
         if self._is_running:
             self._show_error("策略正在运行中，请稍候")
             return
+        if self.runner is None:
+            self._show_error("TQ接口未连接，请先在「设置」页面配置正确的 TPythClient.dll 路径后重启程序")
+            self._switch_page("settings")
+            return
         formula = self._get_execution_formula()
         if not formula:
             self._show_error("请先生成或输入策略公式")
@@ -1139,6 +1340,10 @@ class TDXTkApp(ctk.CTk):
         """推送选股结果到通达信。"""
         if self._is_running:
             self._show_error("策略正在运行中，请稍候")
+            return
+        if self.runner is None:
+            self._show_error("TQ接口未连接，请先在「设置」页面配置正确的 TPythClient.dll 路径后重启程序")
+            self._switch_page("settings")
             return
         if not self.latest_selected_stocks:
             self._show_error("请先进行选股，且选股结果不能为空")
@@ -1235,8 +1440,6 @@ class TDXTkApp(ctk.CTk):
 
 def main():
     """启动应用。"""
-    if IMPORT_ERROR is not None:
-        raise RuntimeError(f"启动失败：依赖导入异常：{IMPORT_ERROR}") from IMPORT_ERROR
     app = TDXTkApp()
     app.mainloop()
 

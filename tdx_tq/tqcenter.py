@@ -18,32 +18,71 @@ import inspect
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
 
-global_dll_path = Path(r'D:\program files\tdx\PYPlugins\TPythClient.dll')
-dll = ctypes.CDLL(str(global_dll_path))
+def _load_dll_from_settings() -> tuple:
+    """从 settings.json 读取 DLL 路径并加载，返回 (global_dll_path, dll)。"""
+    try:
+        from tdx_tq.settings_manager import get_dll_path
+    except ImportError:
+        try:
+            from settings_manager import get_dll_path
+        except ImportError:
+            # 兜底：直接读取 settings.json
+            import json as _json
+            _settings_file = Path(__file__).parent.parent / "settings.json"
+            _dll_str = r'D:\program files\tdx\PYPlugins\TPythClient.dll'
+            if _settings_file.exists():
+                try:
+                    with open(_settings_file, "r", encoding="utf-8") as _f:
+                        _data = _json.load(_f)
+                    _dll_str = _data.get("dll_path", _dll_str)
+                except Exception:
+                    pass
+            return Path(_dll_str), ctypes.CDLL(_dll_str)
 
-# 设置DLL函数的返回类型
-dll.InitConnect.restype = ctypes.c_char_p       # 初始化 获取id
-dll.GetStockListInStr.restype = ctypes.c_char_p  # 获取股票列表
-dll.GetHISDATsInStr.restype = ctypes.c_char_p   # K线数据
-dll.GetCWDATAInStr.restype = ctypes.c_char_p    # 复权数据
-dll.Register_DataTransferFunc.restype=None      # 注册外套回调函数
-dll.SubscribeGPData.restype=ctypes.c_char_p     # 订阅单股数据
-dll.SubscribeHQDUpdate.restype=ctypes.c_char_p     # 订阅单股行情更新
-dll.SetNewOrder.restype=ctypes.c_char_p         # 下单接口 
-dll.GetSTOCKInStr.restype=ctypes.c_char_p       # 获取股票详细信息
-dll.GetREPORTInStr.restype=ctypes.c_char_p      # 获取行情数据
-dll.SetResToMain.restype=ctypes.c_char_p        # 获取行情数据
-dll.GetBlockListInStr.restype=ctypes.c_char_p           # 获取板块列表
-dll.GetBlockStocksInStr.restype=ctypes.c_char_p         # 获取板块成分股
-dll.GetTradeCalendarInStr.restype=ctypes.c_char_p    # 获取交易日历数据
-dll.ReFreshCacheAll.restype=ctypes.c_char_p    # 刷新缓存行情
-dll.ReFreshCacheKLine.restype=ctypes.c_char_p    # 刷新缓存数据
-dll.DownLoadFiles.restype=ctypes.c_char_p    # 下载文件
-dll.UserBlockControl.restype=ctypes.c_char_p    # 自定义板块操作
-dll.GetProDataInStr.restype=ctypes.c_char_p         # 获取专业数据
-dll.GetCBINFOInStr.restype=ctypes.c_char_p         # 可转债基础信息
-dll.GetIPOINFOInStr.restype=ctypes.c_char_p         # 新股申购信息
-dll.GetUserBlockInStr.restype=ctypes.c_char_p         # 获取自定义板块
+    _dll_path = Path(get_dll_path())
+    return _dll_path, ctypes.CDLL(str(_dll_path))
+
+
+# DLL 加载结果：None 表示成功，有值表示加载时的异常
+_DLL_LOAD_ERROR: Optional[Exception] = None
+
+try:
+    global_dll_path, dll = _load_dll_from_settings()
+
+    # 设置DLL函数的返回类型
+    dll.InitConnect.restype = ctypes.c_char_p       # 初始化 获取id
+    dll.GetStockListInStr.restype = ctypes.c_char_p  # 获取股票列表
+    dll.GetHISDATsInStr.restype = ctypes.c_char_p   # K线数据
+    dll.GetCWDATAInStr.restype = ctypes.c_char_p    # 复权数据
+    dll.Register_DataTransferFunc.restype=None      # 注册外套回调函数
+    dll.SubscribeGPData.restype=ctypes.c_char_p     # 订阅单股数据
+    dll.SubscribeHQDUpdate.restype=ctypes.c_char_p     # 订阅单股行情更新
+    dll.SetNewOrder.restype=ctypes.c_char_p         # 下单接口 
+    dll.GetSTOCKInStr.restype=ctypes.c_char_p       # 获取股票详细信息
+    dll.GetREPORTInStr.restype=ctypes.c_char_p      # 获取行情数据
+    dll.SetResToMain.restype=ctypes.c_char_p        # 获取行情数据
+    dll.GetBlockListInStr.restype=ctypes.c_char_p           # 获取板块列表
+    dll.GetBlockStocksInStr.restype=ctypes.c_char_p         # 获取板块成分股
+    dll.GetTradeCalendarInStr.restype=ctypes.c_char_p    # 获取交易日历数据
+    dll.ReFreshCacheAll.restype=ctypes.c_char_p    # 刷新缓存行情
+    dll.ReFreshCacheKLine.restype=ctypes.c_char_p    # 刷新缓存数据
+    dll.DownLoadFiles.restype=ctypes.c_char_p    # 下载文件
+    dll.UserBlockControl.restype=ctypes.c_char_p    # 自定义板块操作
+    dll.GetProDataInStr.restype=ctypes.c_char_p         # 获取专业数据
+    dll.GetCBINFOInStr.restype=ctypes.c_char_p         # 可转债基础信息
+    dll.GetIPOINFOInStr.restype=ctypes.c_char_p         # 新股申购信息
+    dll.GetUserBlockInStr.restype=ctypes.c_char_p         # 获取自定义板块
+except Exception as _dll_err:
+    import warnings as _warnings
+    _warnings.warn(
+        f"TPythClient.dll 加载失败: {_dll_err}\n"
+        "请在程序「设置」页面配置正确的 DLL 路径后重启。",
+        RuntimeWarning,
+        stacklevel=2,
+    )
+    _DLL_LOAD_ERROR = _dll_err
+    global_dll_path = None
+    dll = None
 
 def _convert_time_format(start_time):
     """
@@ -315,7 +354,7 @@ class tq:
     run_id = -1
     run_mode = -1
     file_name = __file__
-    dll_path = str(global_dll_path)
+    dll_path = str(global_dll_path) if global_dll_path is not None else ''
 
     # 添加finalizer相关
     _finalizer = None
@@ -403,6 +442,11 @@ class tq:
     @classmethod
     def _auto_initialize(cls):
         """初始化连接"""
+        if dll is None:
+            raise RuntimeError(
+                f"TPythClient.dll 未加载（{_DLL_LOAD_ERROR}）。\n"
+                "请在「设置」页面配置正确的 DLL 路径后重启程序。"
+            )
         if not cls._initialized:
             # 确保清理机制已注册
             cls._ensure_cleanup_registered()
