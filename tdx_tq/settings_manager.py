@@ -6,10 +6,22 @@ import json
 import os
 from pathlib import Path
 
-# settings.json 保存在项目根目录（即本模块所在包的上一级）
-_MODULE_DIR = Path(__file__).parent
-_PROJECT_ROOT = _MODULE_DIR.parent
-SETTINGS_FILE = _PROJECT_ROOT / "settings.json"
+import sys
+
+# settings.json 处理：在打包环境下使用可写目录
+def _get_settings_file() -> Path:
+    """获取 settings.json 的存储路径。"""
+    # 如果是 PyInstaller 打包后的运行环境
+    if getattr(sys, 'frozen', False):
+        # 使用可执行文件所在目录，而不是临时释放目录 _MEIxxxx
+        return Path(sys.executable).parent / "settings.json"
+    
+    # 源码开发环境
+    _MODULE_DIR = Path(__file__).parent
+    _PROJECT_ROOT = _MODULE_DIR.parent
+    return _PROJECT_ROOT / "settings.json"
+
+SETTINGS_FILE = _get_settings_file()
 
 # 默认值
 DEFAULT_DLL_PATH = r"D:\program files\tdx\PYPlugins\TPythClient.dll"
