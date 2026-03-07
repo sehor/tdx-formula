@@ -54,21 +54,37 @@ class TDXFormulaParser:
         # 统一括号和逗号（中文转英文）
         formula = formula.replace('（', '(').replace('）', ')').replace('，', ',')
 
+        # ---- Bug 4 修复：过滤通达信绘图/样式指令 ----
+        # 去除行末或逗号后的绘图修饰符（COLORRED, LINETHICK2, STICK, NODRAW 等）
+        formula = re.sub(
+            r',?\s*\b(COLOR[A-Z0-9]+|LINETHICK\d*|STICK|NODRAW|COLORSTICK|VOLSTICK)\b',
+            '', formula, flags=re.IGNORECASE
+        )
+        # 去除点号属性调用：MACD.DIF -> DIF, MACD.DEA -> DEA 等
+        formula = re.sub(r'\b\w+\.([A-Z_][A-Z0-9_]*)\b', r'\1', formula)
+
+        # ---- Bug 2 修复：正确区分 := (赋值) 和 = (TDX输出/赋值，不是比较符) ----
         # 第一步：将 := 替换为临时占位符
         formula = re.sub(r':=', '__ASSIGN__', formula)
 
-        # 第二步：处理字段别名
+        # 第二步：处理 TDX 输出赋值格式「变量名 : 表达式」
+        # 只有冒号后面紧跟空格或直接是表达式的（非函数参数），才是TDX输出赋值
+        formula = re.sub(r'^(\w+)\s*:\s*(?!=)', r'result = ', formula, flags=re.MULTILINE)
+
+        # 第三步：处理字段别名
         for alias, target in self.alias_map.items():
             formula = re.sub(rf'\b{alias}\b', target, formula, flags=re.IGNORECASE)
 
-        # 第三步：处理逻辑运算符
+        # 第四步：处理逻辑运算符
         for op, replacement in self.operator_map.items():
             formula = re.sub(rf'\b{op}\b', replacement, formula, flags=re.IGNORECASE)
 
-        # 第四步：将单独的 = 转换为 ==（比较运算符）
-        formula = re.sub(r'(?<![<>=!])=(?!=)', '==', formula)
-
-        # 第五步：将 __ASSIGN__ 恢复为 =（Python 赋值）
+        # 第五步：将通达信的独立 = 转换为 Python 赋值 =（而不是 ==）
+        # 原逻辑错误：将所有单独的 = 都替换为 ==，导致 MA5=MA(C,5) 变成 MA5==MA(C,5)
+        # 修复：独立的 = 在通达信中是输出赋值，等价于 Python 赋值；比较用 > < >= <= <> 表示
+        # 不再替换 = 为 ==；比较运算符已经在公式中直接体现，TDX 公式中的 = 就是赋值
+        # （注意：TDX  等于判断通常用 EQUAL() 函数或 >= 且 <= 表示；独立 = 就是赋值）
+        # 这里我们把 __ASSIGN__ 和独立的 = 都还原为 Python 赋值 =
         formula = re.sub(r'__ASSIGN__', '=', formula)
 
         # 第六步：处理表达式结构（括号、运算符优先级）

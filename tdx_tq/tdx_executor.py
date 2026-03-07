@@ -231,6 +231,8 @@ class TDXFormulaEngine:
         Returns:
             计算结果
         """
+        import ast as _ast
+
         # 设置当前股票代码（供 DYNAINFO 函数使用）
         if stock_code:
             try:
@@ -243,21 +245,48 @@ class TDXFormulaEngine:
         execution_context = self._function_env.copy()
         execution_context.update(context)
 
-        # 检查是否包含分号（多语句）或赋值语句
-        if ';' in py_code or re.search(r'\w+\s*=', py_code):
-            # 使用 exec 执行多语句
-            exec(py_code, {"__builtins__": {}}, execution_context)
-            # 获取最后一个表达式的结果
-            result_val = execution_context.get('result', None)
-            if result_val is None:
-                # 尝试获取 context 中的最后一个变量
-                for key in ['C', 'O', 'H', 'L', 'V']:
-                    if key in execution_context and hasattr(execution_context[key], '__len__'):
-                        result_val = execution_context[key]
-                        break
+        # ---- Bug 1 修复：使用 AST 分离最后一条语句，避免公式全部返回 True 的灵异 Bug ----
+        # 原代码问题：exec 后如果找不到 'result' 键，就将收盘价 C 数组作为结果返回，
+        #            而 C 的任何最后一个元素都 > 0，导致所有多行公式的股票都返回 True
+        try:
+            tree = _ast.parse(py_code, mode='exec')
+        except SyntaxError as e:
+            raise ValueError(f"公式语法错误：{e}")
+
+        if not tree.body:
+            return None
+
+        last_stmt = tree.body[-1]
+
+        if isinstance(last_stmt, _ast.Expr):
+            # 最后一条是表达式（例如 CROSS(C, MA5)）——前面用 exec，最后一句用 eval 获取返回值
+            if len(tree.body) > 1:
+                exec_tree = _ast.Module(body=tree.body[:-1], type_ignores=[])
+                exec(compile(exec_tree, filename='<tdx_formula>', mode='exec'),
+                     {'__builtins__': {}}, execution_context)
+            eval_tree = _ast.Expression(body=last_stmt.value)
+            result_val = eval(compile(eval_tree, filename='<tdx_formula>', mode='eval'),
+                              {'__builtins__': {}}, execution_context)
+
+        elif isinstance(last_stmt, (_ast.Assign, _ast.AugAssign)):
+            # 最后一条是赋值语句（例如 result = C > MA(C,5)）——全量 exec 并取该变量
+            exec(compile(tree, filename='<tdx_formula>', mode='exec'),
+                 {'__builtins__': {}}, execution_context)
+            if isinstance(last_stmt, _ast.Assign):
+                target = last_stmt.targets[0]
+                if isinstance(target, _ast.Name):
+                    result_val = execution_context.get(target.id)
+                else:
+                    result_val = None
+            else:  # AugAssign
+                result_val = execution_context.get(
+                    last_stmt.target.id if isinstance(last_stmt.target, _ast.Name) else '', None
+                )
         else:
-            # 使用 eval 执行单表达式
-            result_val = eval(py_code, {"__builtins__": {}}, execution_context)
+            # 其他情况：全量 exec
+            exec(compile(tree, filename='<tdx_formula>', mode='exec'),
+                 {'__builtins__': {}}, execution_context)
+            result_val = execution_context.get('result', None)
 
         return result_val
 

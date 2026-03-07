@@ -161,7 +161,13 @@ class TDXDataService:
                 if not batch_context:  # 如果缓存也没有，抛出异常
                     raise RuntimeError(f"批量获取数据失败：{e}")
                 # 如果有部分缓存数据，继续执行
-        
+
+        # 3. 阶段一：批量拉取今日最新数据并合并（適用所有 K 线周期）
+        #    使用 tq.get_market_data(start_time=today, end_time=today) 而非逐只快照，
+        #    避免全场 5000+ 只逐只调用 get_market_snapshot 的巨大性能开销。
+        if period in ['1d', '5m', '15m', '30m', '60m'] and batch_context:
+            self._merge_today_data(batch_context, list(batch_context.keys()), period, count)
+
         return batch_context
     
     def _get_cached_market_data(self, stock_code: str, period: str, count: int) -> Optional[Dict[str, np.ndarray]]:
@@ -239,6 +245,97 @@ class TDXDataService:
             return stock_context
         
         return None
+
+    def _merge_today_data(
+        self,
+        batch_context: dict,
+        stock_list: List[str],
+        period: str,
+        count: int
+    ):
+        """
+        阶段一：批量拉取今日 K 线数据，合并到已有的 numpy 数组。
+
+        逻辑：
+        - 已有数据条数 >= count（缓存满）  → 覆盖最后一根（今日值刷新，无重复）
+        - 已有数据条数 <  count（缓存不足）→ 追加今日新 K 线
+
+        不对全场使用 get_market_snapshot，避免逐只调用的高延迟。
+        """
+        today_str = datetime.now().strftime('%Y%m%d')
+        fields = ['Open', 'High', 'Low', 'Close', 'Volume', 'Amount']
+        field_map = {
+            'Open': 'O', 'High': 'H', 'Low': 'L',
+            'Close': 'C', 'Volume': 'V', 'Amount': 'AMOUNT'
+        }
+
+        try:
+            today_raw = tq.get_market_data(
+                stock_list=stock_list,
+                field_list=fields,
+                period=period,
+                start_time=today_str,
+                end_time=today_str,
+                dividend_type='front'
+            )
+        except Exception as e:
+            logger.warning(f"批量拉取今日数据失败：{e}")
+            return
+
+        for stock_code, context in batch_context.items():
+            try:
+                # 提取今日各字段最新值
+                today_row = {}
+                for tq_field, tdx_var in field_map.items():
+                    if tq_field in today_raw and stock_code in today_raw[tq_field].columns:
+                        series = today_raw[tq_field][stock_code].dropna()
+                        if len(series) > 0:
+                            today_row[tdx_var] = float(series.iloc[-1])
+
+                # 今日无有效收盘价则跳过（非交易日 / 停牌）
+                if 'C' not in today_row or today_row['C'] == 0:
+                    continue
+
+                existing_len = len(context.get('C', []))
+                if existing_len >= count:
+                    # 缓存已满：覆盖最后一根（安全——即使今日已在其中也只是刷新为最新值）
+                    for tdx_var, val in today_row.items():
+                        if tdx_var in context and len(context[tdx_var]) > 0:
+                            context[tdx_var][-1] = val
+                else:
+                    # 缓存不足：追加今日 K 线
+                    for tdx_var, val in today_row.items():
+                        if tdx_var in context:
+                            context[tdx_var] = np.append(context[tdx_var], val)
+                    # 截取末尾 count 个，保持数据长度一致
+                    if len(context.get('C', [])) > count:
+                        for key in context:
+                            if isinstance(context[key], np.ndarray):
+                                context[key] = context[key][-count:]
+
+            except Exception as e:
+                logger.warning(f"{stock_code} 合并今日数据失败：{e}")
+
+    def refresh_realtime_price(self, candidate_context: Dict[str, Dict[str, np.ndarray]]):
+        """
+        阶段二（可选）：对已过筛的少量候选股（几十只）逐只调用 get_market_snapshot，
+        用最新实时成交价覆盖 context 中最后一根 K 线的收盘价（C 字段）。
+
+        注意：此方法不适合对全场 5000+ 只股票调用，会有极大延迟。
+        仅在选股结果出来后、需要精确实时价时调用。
+
+        Args:
+            candidate_context: 已过筛股票的 context 字典，格式与 get_market_data 返回值相同
+        """
+        for stock_code, context in candidate_context.items():
+            try:
+                snap = tq.get_market_snapshot(stock_code)  # 单只字符串，正确用法
+                now_price = float(snap.get('Now', 0))
+                if now_price > 0 and len(context.get('C', [])) > 0:
+                    context['C'][-1] = now_price
+                    logger.debug(f"{stock_code} 实时价已刷新：{now_price}")
+            except Exception as e:
+                logger.debug(f"{stock_code} 实时价刷新失败：{e}")
 
     def get_single_stock_data(
         self,

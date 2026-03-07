@@ -6,17 +6,14 @@ import weakref
 import sys
 import os
 import shutil
-import time
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime
 import re
 import atexit
 import inspect
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
-import threading
 
 def _load_dll_from_settings() -> tuple:
     """从 settings.json 读取 DLL 路径并加载，返回 (global_dll_path, dll)。"""
