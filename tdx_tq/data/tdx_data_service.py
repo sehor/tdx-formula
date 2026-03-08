@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 import sys
 import os
 import logging
+import threading
 
 # 配置日志
 logger = logging.getLogger(__name__)
@@ -81,8 +82,7 @@ class TDXDataService:
             if not getattr(tq, '_initialized', False):
                 tq.initialize(connection_path)
         except Exception as e:
-            # 记录错误但不直接抛出，因为后续数据调用时会抛出更具体的 RuntimeError
-            print(f"TQ 数据接口初始化异常: {e}")
+            logger.error(f"TQ 数据接口初始化异常: {e}", exc_info=True)
 
     def get_market_data(
         self,
@@ -134,6 +134,21 @@ class TDXDataService:
                     stocks_to_fetch.append(stock_code)
         else:
             stocks_to_fetch = stock_list
+
+        if use_cache and self._cache_validator and batch_context:
+            try:
+                refresh_map = self._cache_validator.smart_cache_refresh_batch(
+                    stock_list=list(batch_context.keys()),
+                    period=period,
+                    tq_get_market_data_func=tq.get_market_data
+                )
+                for stock_code, need_refresh in refresh_map.items():
+                    if need_refresh:
+                        batch_context.pop(stock_code, None)
+                        if stock_code not in stocks_to_fetch:
+                            stocks_to_fetch.append(stock_code)
+            except Exception as e:
+                logger.warning(f"批量缓存校验失败，降级使用现有缓存: {e}", exc_info=True)
         
         # 2. 从 TQ 获取剩余数据（批量）
         if stocks_to_fetch:
@@ -282,15 +297,20 @@ class TDXDataService:
             logger.warning(f"批量拉取今日数据失败：{e}")
             return
 
+        stocks_to_refetch = []
+
         for stock_code, context in batch_context.items():
             try:
                 # 提取今日各字段最新值
                 today_row = {}
+                today_date = None
                 for tq_field, tdx_var in field_map.items():
                     if tq_field in today_raw and stock_code in today_raw[tq_field].columns:
                         series = today_raw[tq_field][stock_code].dropna()
                         if len(series) > 0:
                             today_row[tdx_var] = float(series.iloc[-1])
+                            if today_date is None:
+                                today_date = pd.Timestamp(series.index[-1]).strftime('%Y%m%d')
 
                 # 今日无有效收盘价则跳过（非交易日 / 停牌）
                 if 'C' not in today_row or today_row['C'] == 0:
@@ -303,10 +323,14 @@ class TDXDataService:
                         if tdx_var in context and len(context[tdx_var]) > 0:
                             context[tdx_var][-1] = val
                 else:
-                    # 缓存不足：追加今日 K 线
+                    cache_end_date = self._get_cache_end_date(stock_code, period)
+                    if self._has_trading_gap(stock_code, cache_end_date, today_date):
+                        stocks_to_refetch.append(stock_code)
+                        continue
+
                     for tdx_var, val in today_row.items():
                         if tdx_var in context:
-                            context[tdx_var] = np.append(context[tdx_var], val)
+                            context[tdx_var] = np.concatenate([context[tdx_var], np.array([val])])
                     # 截取末尾 count 个，保持数据长度一致
                     if len(context.get('C', [])) > count:
                         for key in context:
@@ -315,6 +339,60 @@ class TDXDataService:
 
             except Exception as e:
                 logger.warning(f"{stock_code} 合并今日数据失败：{e}")
+
+        if stocks_to_refetch:
+            self._refetch_stocks_data(batch_context, stocks_to_refetch, period, count, field_map)
+
+    def _get_cache_end_date(self, stock_code: str, period: str) -> Optional[str]:
+        """获取缓存结束日期"""
+        if not self._cache_manager:
+            return None
+        _, end_date = self._cache_manager.get_cache_date_range(stock_code, period)
+        if end_date is None:
+            return None
+        return end_date.strftime('%Y%m%d')
+
+    def _has_trading_gap(self, stock_code: str, cache_end_date: Optional[str], today_date: Optional[str]) -> bool:
+        """判断缓存结束日期到今日是否存在交易日断层"""
+        if not cache_end_date or not today_date or cache_end_date >= today_date:
+            return False
+        market = 'SH' if stock_code.endswith('.SH') else 'SZ'
+        try:
+            trading_days = tq.get_trading_calendar(market, cache_end_date, today_date)
+            if not trading_days:
+                return True
+            return len(trading_days) > 2
+        except Exception as e:
+            logger.warning(f"{stock_code} 交易日历校验失败: {e}")
+            return True
+
+    def _refetch_stocks_data(
+        self,
+        batch_context: Dict[str, Dict[str, np.ndarray]],
+        stocks_to_refetch: List[str],
+        period: str,
+        count: int,
+        field_map: dict
+    ):
+        """重拉断层股票数据并覆盖上下文缓存"""
+        try:
+            raw_data = tq.get_market_data(
+                stock_list=stocks_to_refetch,
+                field_list=['Open', 'High', 'Low', 'Close', 'Volume', 'Amount'],
+                period=period,
+                count=count,
+                dividend_type='front'
+            )
+        except Exception as e:
+            logger.error(f"断层重拉失败: {e}", exc_info=True)
+            return
+
+        for stock_code in stocks_to_refetch:
+            stock_context = self._process_raw_data(stock_code, raw_data, field_map)
+            if stock_context:
+                batch_context[stock_code] = stock_context
+                if self._cache_manager:
+                    self._save_market_data_to_cache(stock_code, period, stock_code, raw_data, field_map)
 
     def refresh_realtime_price(self, candidate_context: Dict[str, Dict[str, np.ndarray]]):
         """
@@ -440,7 +518,7 @@ class TDXDataService:
                         stock_data[clean_key] = float(value) if value else 0.0
                     result[stock_code] = stock_data
             except Exception as e:
-                print(f"处理 {stock_code} 财务数据失败：{e}")
+                logger.error(f"处理 {stock_code} 财务数据失败：{e}", exc_info=True)
                 continue
 
         return result
@@ -501,7 +579,8 @@ class TDXDataService:
                     # 保存到缓存
                     if use_cache and self._cache_manager:
                         self._save_stock_info_to_cache(stock, stock_info)
-            except Exception:
+            except Exception as e:
+                logger.warning(f"{stock} 获取股票基本信息失败: {e}", exc_info=True)
                 continue
 
         # 3. 获取实时衍生指标 (PE/PB/市值) - 这部分不缓存，实时获取
@@ -516,8 +595,8 @@ class TDXDataService:
                 result[stock]['PE'] = float(data.get('GO4', data.get('GO1', 0))) # 优先使用 TTM PE
                 result[stock]['PB'] = float(data.get('GO3', 0))
                 result[stock]['TOTAL_CAP'] = float(data.get('GO41', 0))
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"批量获取扩展指标失败: {e}", exc_info=True)
 
         return result
     
@@ -530,8 +609,8 @@ class TDXDataService:
             cached = self._cache_manager.get_static_data_from_cache(f'stock_info_{stock_code}', max_age_days=7)
             if cached:
                 return cached.get('info')
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"{stock_code} 读取股票信息缓存失败: {e}", exc_info=True)
         return None
     
     def _save_stock_info_to_cache(self, stock_code: str, info: Dict[str, float]):
@@ -541,8 +620,8 @@ class TDXDataService:
         
         try:
             self._cache_manager.save_static_data_to_cache(f'stock_info_{stock_code}', {'info': info})
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"{stock_code} 保存股票信息缓存失败: {e}", exc_info=True)
 
     def load_financial_data_to_cache(
         self,
@@ -596,6 +675,7 @@ class TDXDataService:
 
 # 单例实例
 _data_service_instance = None
+_data_service_lock = threading.Lock()
 
 
 def get_data_service(enable_cache: bool = True, cache_dir: str = "cache") -> TDXDataService:
@@ -608,7 +688,9 @@ def get_data_service(enable_cache: bool = True, cache_dir: str = "cache") -> TDX
     """
     global _data_service_instance
     if _data_service_instance is None:
-        _data_service_instance = TDXDataService(enable_cache=enable_cache, cache_dir=cache_dir)
+        with _data_service_lock:
+            if _data_service_instance is None:
+                _data_service_instance = TDXDataService(enable_cache=enable_cache, cache_dir=cache_dir)
     return _data_service_instance
 
 

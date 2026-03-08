@@ -6,9 +6,12 @@ import numpy as np
 import pandas as pd
 import re
 from typing import Dict, Any, List, Optional
+import logging
 
 from tdx_tq.formula.tdx_formula_parser import TDXFormulaParser
 from tdx_tq.data.tdx_data_service import TDXDataService, get_data_service
+
+logger = logging.getLogger(__name__)
 
 
 class TDXFormulaEngine:
@@ -112,8 +115,7 @@ class TDXFormulaEngine:
             try:
                 self._data_service.load_financial_data_to_cache([stock_code])
             except Exception as e:
-                # 财务数据获取失败不影响计算，只是 DYNAINFO 会返回 NaN
-                pass
+                logger.warning(f"{stock_code} 财务数据加载失败: {e}", exc_info=True)
         elif financial_data:
             # 如果提供了财务数据，直接加载到缓存
             try:
@@ -128,8 +130,8 @@ class TDXFormulaEngine:
                         dynainfo_data[key] = value
                 if dynainfo_data:
                     set_financial_data_cache(stock_code, dynainfo_data)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"{stock_code} 财务数据注入失败: {e}", exc_info=True)
 
         # 2. 解析公式
         try:

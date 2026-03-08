@@ -13,6 +13,9 @@ from datetime import datetime
 import re
 import atexit
 import inspect
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _load_dll_from_settings() -> tuple:
@@ -1073,8 +1076,8 @@ class tq:
                                     if not np.isnan(v):
                                         indices.append(ts_to_idx[ts])
                                         vals.append(v)
-                                except:
-                                    pass
+                                except (TypeError, ValueError):
+                                    logger.debug(f"格式化行情字段失败: stock={stock}, field={field}, index={i}", exc_info=True)
                     
                     if indices:
                         data_arr[indices, s_idx] = vals
@@ -1134,8 +1137,8 @@ class tq:
                         if field in stock_data:
                             try:
                                 arr[field] = pd.to_numeric(stock_data[field], errors='coerce')
-                            except:
-                                pass
+                            except (TypeError, ValueError):
+                                logger.debug(f"格式化tick字段失败: stock={stock}, field={field}", exc_info=True)
                     
                     result[stock] = arr
 
@@ -2140,15 +2143,15 @@ class tq:
             if len(ptr) > 0:
                 result_str = ptr.decode('utf-8')
             else:
-                print("获取交易日历失败: 返回空指针")
+                logger.error("获取交易日历失败: 返回空指针")
                 return []
             json_res = json.loads(result_str)
             if json_res.get("ErrorId") != "0":
-                print(f"获取交易日历错误: {json_res.get('Error')}")
+                logger.error(f"获取交易日历错误: {json_res.get('Error')}")
                 return []
             return json_res.get("Date", [])
         except Exception as e:
-            print("获取交易日历异常")
+            logger.error(f"获取交易日历异常: {e}", exc_info=True)
             return []
         
     @classmethod

@@ -9,6 +9,9 @@ import pandas as pd
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from datetime import datetime, timedelta
+from collections import OrderedDict
+import threading
+import uuid
 import logging
 
 # 配置日志
@@ -28,7 +31,7 @@ class DataCacheManager:
     # 默认复权类型：前复权
     DEFAULT_DIVIDEND_TYPE = 'front'
     
-    def __init__(self, cache_dir: str = "cache"):
+    def __init__(self, cache_dir: str = "cache", memory_cache_size: int = 1000):
         """
         初始化缓存管理器
         
@@ -43,8 +46,10 @@ class DataCacheManager:
         self.market_cache_dir.mkdir(parents=True, exist_ok=True)
         self.static_cache_dir.mkdir(parents=True, exist_ok=True)
         
-        # 内存缓存（进程级）
-        self._memory_cache: Dict[str, pd.DataFrame] = {}
+        # 内存缓存（进程级，LRU）
+        self._memory_cache: "OrderedDict[str, pd.DataFrame]" = OrderedDict()
+        self._memory_cache_size = memory_cache_size
+        self._cache_lock = threading.RLock()
         
         logger.info(f"缓存管理器初始化完成，缓存目录: {self.cache_dir.absolute()}")
     
@@ -59,7 +64,12 @@ class DataCacheManager:
         Returns:
             缓存文件路径
         """
-        # 文件名格式: 600519.SH_1d_front.pkl
+        # 文件名格式: 600519.SH_1d_front.parquet
+        filename = f"{stock_code}_{period}_{self.DEFAULT_DIVIDEND_TYPE}.parquet"
+        return self.market_cache_dir / filename
+
+    def _get_legacy_market_cache_path(self, stock_code: str, period: str) -> Path:
+        """获取旧版 pickle 行情缓存文件路径"""
         filename = f"{stock_code}_{period}_{self.DEFAULT_DIVIDEND_TYPE}.pkl"
         return self.market_cache_dir / filename
     
@@ -92,8 +102,10 @@ class DataCacheManager:
         """保存缓存元数据"""
         meta_path = self._get_cache_meta_path(cache_file)
         meta['save_time'] = datetime.now().isoformat()
-        with open(meta_path, 'w', encoding='utf-8') as f:
+        temp_meta_path = meta_path.with_name(f"{meta_path.name}.tmp_{uuid.uuid4().hex}")
+        with open(temp_meta_path, 'w', encoding='utf-8') as f:
             json.dump(meta, f, ensure_ascii=False, indent=2)
+        temp_meta_path.replace(meta_path)
     
     def _load_cache_meta(self, cache_file: Path) -> Optional[dict]:
         """加载缓存元数据"""
@@ -115,8 +127,9 @@ class DataCacheManager:
             data: DataFrame，索引为日期，列为字段
         """
         try:
-            # 使用 pickle 格式（无需额外依赖）
-            data.to_pickle(cache_file)
+            temp_cache_file = cache_file.with_name(f"{cache_file.name}.tmp_{uuid.uuid4().hex}")
+            data.to_parquet(temp_cache_file, engine='pyarrow')
+            temp_cache_file.replace(cache_file)
             
             # 保存元数据
             meta = {
@@ -131,6 +144,7 @@ class DataCacheManager:
             logger.debug(f"缓存已保存: {cache_file.name}, 数据范围: {meta['start_date']} ~ {meta['end_date']}")
         except Exception as e:
             logger.error(f"保存缓存失败 {cache_file}: {e}")
+            raise RuntimeError(f"保存行情缓存失败: {cache_file}") from e
     
     def _load_market_data(self, cache_file: Path) -> Optional[pd.DataFrame]:
         """
@@ -143,16 +157,27 @@ class DataCacheManager:
             DataFrame 或 None
         """
         try:
-            if not cache_file.exists():
-                return None
-            
-            data = pd.read_pickle(cache_file)
+            target_file = cache_file
+            if not target_file.exists():
+                legacy_file = self._get_legacy_market_cache_path(
+                    stock_code=cache_file.stem.split('_')[0],
+                    period=cache_file.stem.split('_')[1] if '_' in cache_file.stem else '1d'
+                )
+                if legacy_file.exists():
+                    target_file = legacy_file
+                else:
+                    return None
+
+            if target_file.suffix == '.parquet':
+                data = pd.read_parquet(target_file, engine='pyarrow')
+            else:
+                data = pd.read_pickle(target_file)
             
             # 确保索引是日期类型
             if not isinstance(data.index, pd.DatetimeIndex):
                 data.index = pd.to_datetime(data.index)
             
-            logger.debug(f"缓存已加载: {cache_file.name}, 数据条数: {len(data)}")
+            logger.debug(f"缓存已加载: {target_file.name}, 数据条数: {len(data)}")
             return data
         except Exception as e:
             logger.error(f"加载缓存失败 {cache_file}: {e}")
@@ -161,11 +186,14 @@ class DataCacheManager:
     def _save_static_data(self, cache_file: Path, data: dict):
         """保存静态数据到缓存"""
         try:
-            with open(cache_file, 'w', encoding='utf-8') as f:
+            temp_cache_file = cache_file.with_name(f"{cache_file.name}.tmp_{uuid.uuid4().hex}")
+            with open(temp_cache_file, 'w', encoding='utf-8') as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
+            temp_cache_file.replace(cache_file)
             logger.debug(f"静态缓存已保存: {cache_file.name}")
         except Exception as e:
             logger.error(f"保存静态缓存失败 {cache_file}: {e}")
+            raise RuntimeError(f"保存静态缓存失败: {cache_file}") from e
     
     def _load_static_data(self, cache_file: Path) -> Optional[dict]:
         """从缓存加载静态数据"""
@@ -191,6 +219,10 @@ class DataCacheManager:
             (开始日期, 结束日期)，如果没有缓存返回 (None, None)
         """
         cache_file = self._get_market_cache_path(stock_code, period)
+        if not cache_file.exists():
+            legacy_file = self._get_legacy_market_cache_path(stock_code, period)
+            if legacy_file.exists():
+                cache_file = legacy_file
         meta = self._load_cache_meta(cache_file)
         
         if meta is None:
@@ -219,6 +251,10 @@ class DataCacheManager:
             缓存是否有效
         """
         cache_file = self._get_market_cache_path(stock_code, period)
+        if not cache_file.exists():
+            legacy_file = self._get_legacy_market_cache_path(stock_code, period)
+            if legacy_file.exists():
+                cache_file = legacy_file
         
         if not cache_file.exists():
             return False
@@ -265,16 +301,18 @@ class DataCacheManager:
         
         # 先检查内存缓存
         cache_key = f"{stock_code}_{period}"
-        if cache_key in self._memory_cache:
-            data = self._memory_cache[cache_key]
-            if len(data) >= count:
-                return data.tail(count)
+        with self._cache_lock:
+            if cache_key in self._memory_cache:
+                data = self._memory_cache.pop(cache_key)
+                self._memory_cache[cache_key] = data
+                if len(data) >= count:
+                    return data.tail(count)
         
         # 从磁盘加载
         data = self._load_market_data(cache_file)
         if data is not None and len(data) >= count:
             # 放入内存缓存
-            self._memory_cache[cache_key] = data
+            self._update_memory_cache(cache_key, data)
             return data.tail(count)
         
         return None
@@ -301,18 +339,24 @@ class DataCacheManager:
         # 合并已有缓存（如果有）
         existing_data = self._load_market_data(cache_file)
         if existing_data is not None:
-            # 合并并去重
-            combined = pd.concat([existing_data, data])
-            combined = combined[~combined.index.duplicated(keep='last')]
-            combined = combined.sort_index()
-            data = combined
+            if len(existing_data) > 0 and len(data) > 0:
+                last_index = existing_data.index[-1]
+                incremental_data = data[data.index > last_index]
+                if len(incremental_data) > 0:
+                    data = pd.concat([existing_data, incremental_data])
+                else:
+                    data = existing_data
+            else:
+                data = pd.concat([existing_data, data])
+            data = data[~data.index.duplicated(keep='last')]
+            data = data.sort_index()
         
         # 保存到磁盘
         self._save_market_data(cache_file, data)
         
         # 更新内存缓存
         cache_key = f"{stock_code}_{period}"
-        self._memory_cache[cache_key] = data
+        self._update_memory_cache(cache_key, data)
     
     def get_static_data_from_cache(
         self,
@@ -357,7 +401,8 @@ class DataCacheManager:
     
     def clear_memory_cache(self):
         """清空内存缓存"""
-        self._memory_cache.clear()
+        with self._cache_lock:
+            self._memory_cache.clear()
         logger.info("内存缓存已清空")
     
     def clear_disk_cache(self, cache_type: str = 'all'):
@@ -368,6 +413,8 @@ class DataCacheManager:
             cache_type: 'all', 'market', 'static'
         """
         if cache_type in ('all', 'market'):
+            for f in self.market_cache_dir.glob('*.parquet'):
+                f.unlink()
             for f in self.market_cache_dir.glob('*.pkl'):
                 f.unlink()
             for f in self.market_cache_dir.glob('*.meta.json'):
@@ -388,7 +435,7 @@ class DataCacheManager:
         """
         stats = {
             'memory_cache_items': len(self._memory_cache),
-            'market_cache_files': len(list(self.market_cache_dir.glob('*.pkl'))),
+            'market_cache_files': len(list(self.market_cache_dir.glob('*.parquet'))) + len(list(self.market_cache_dir.glob('*.pkl'))),
             'static_cache_files': len(list(self.static_cache_dir.glob('*.json'))),
             'cache_dir': str(self.cache_dir.absolute())
         }
@@ -403,9 +450,19 @@ class DataCacheManager:
         
         return stats
 
+    def _update_memory_cache(self, cache_key: str, data: pd.DataFrame):
+        """更新内存 LRU 缓存"""
+        with self._cache_lock:
+            if cache_key in self._memory_cache:
+                self._memory_cache.pop(cache_key)
+            self._memory_cache[cache_key] = data
+            while len(self._memory_cache) > self._memory_cache_size:
+                self._memory_cache.popitem(last=False)
+
 
 # 全局缓存管理器实例
 _cache_manager: Optional[DataCacheManager] = None
+_cache_manager_lock = threading.Lock()
 
 
 def get_cache_manager(cache_dir: str = "cache") -> DataCacheManager:
@@ -420,7 +477,9 @@ def get_cache_manager(cache_dir: str = "cache") -> DataCacheManager:
     """
     global _cache_manager
     if _cache_manager is None:
-        _cache_manager = DataCacheManager(cache_dir)
+        with _cache_manager_lock:
+            if _cache_manager is None:
+                _cache_manager = DataCacheManager(cache_dir)
     return _cache_manager
 
 

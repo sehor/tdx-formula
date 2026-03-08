@@ -4,7 +4,7 @@
 """
 import pandas as pd
 import numpy as np
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Dict, List
 from datetime import datetime, timedelta
 from pathlib import Path
 import logging
@@ -23,7 +23,7 @@ class CacheValidator:
     """
     
     # 价格差异阈值（用于检测除权除息）
-    PRICE_DIFF_THRESHOLD = 0.01  # 1% 差异认为数据可能变化
+    PRICE_DIFF_THRESHOLD = 0.001  # 0.1% 差异认为数据可能变化
     
     def __init__(self, cache_manager):
         """
@@ -33,6 +33,16 @@ class CacheValidator:
             cache_manager: DataCacheManager 实例
         """
         self.cache_manager = cache_manager
+
+    def _resolve_market_cache_file(self, stock_code: str, period: str) -> Path:
+        """解析行情缓存文件路径，优先新格式并兼容旧格式"""
+        cache_file = self.cache_manager._get_market_cache_path(stock_code, period)
+        if cache_file.exists():
+            return cache_file
+        legacy_file = self.cache_manager._get_legacy_market_cache_path(stock_code, period)
+        if legacy_file.exists():
+            return legacy_file
+        return cache_file
     
     def validate_market_cache(
         self,
@@ -51,7 +61,7 @@ class CacheValidator:
         Returns:
             (是否有效, 失效原因)
         """
-        cache_file = self.cache_manager._get_market_cache_path(stock_code, period)
+        cache_file = self._resolve_market_cache_file(stock_code, period)
         
         if not cache_file.exists():
             return False, "缓存文件不存在"
@@ -101,65 +111,126 @@ class CacheValidator:
         Returns:
             (是否需要刷新, 原因)
         """
+        batch_result = self.check_dividend_impact_batch(
+            stock_list=[stock_code],
+            period=period,
+            tq_get_market_data_func=tq_get_market_data_func,
+            sample_days=sample_days
+        )
+        return batch_result.get(stock_code, (True, "批量校验未返回结果"))
+
+    def check_dividend_impact_batch(
+        self,
+        stock_list: List[str],
+        period: str,
+        tq_get_market_data_func,
+        sample_days: int = 5
+    ) -> Dict[str, Tuple[bool, Optional[str]]]:
+        """批量检查除权除息影响并返回每只股票刷新决策"""
+        result: Dict[str, Tuple[bool, Optional[str]]] = {}
+        sample_cached_map: Dict[str, pd.Series] = {}
+        min_sample_start_date: Optional[str] = None
+
+        for stock_code in stock_list:
+            try:
+                cache_file = self._resolve_market_cache_file(stock_code, period)
+                cached_data = self.cache_manager._load_market_data(cache_file)
+                if cached_data is None or len(cached_data) < sample_days:
+                    result[stock_code] = (True, "缓存数据不足，需要重新获取")
+                    continue
+                if 'Close' not in cached_data.columns:
+                    result[stock_code] = (True, "缓存缺少Close字段，需要重新获取")
+                    continue
+                sample_cached = cached_data[['Close']].tail(sample_days).copy()
+                sample_cached_map[stock_code] = sample_cached['Close']
+                sample_start_date = sample_cached.index[0].strftime('%Y%m%d')
+                if min_sample_start_date is None or sample_start_date < min_sample_start_date:
+                    min_sample_start_date = sample_start_date
+            except Exception as e:
+                logger.warning(f"预处理缓存数据失败 {stock_code}: {e}", exc_info=True)
+                result[stock_code] = (True, f"缓存预处理失败: {e}")
+
+        query_stocks = list(sample_cached_map.keys())
+        if not query_stocks:
+            return result
+        if min_sample_start_date is None:
+            for stock_code in query_stocks:
+                result[stock_code] = (True, "样本起始日期无效，需要重新获取")
+            return result
+
         try:
-            # 1. 从缓存加载数据
-            cached_data = self.cache_manager._load_market_data(
-                self.cache_manager._get_market_cache_path(stock_code, period)
-            )
-            
-            if cached_data is None or len(cached_data) < sample_days:
-                return True, "缓存数据不足，需要重新获取"
-            
-            # 2. 获取缓存的时间范围
-            cache_end_date = cached_data.index[-1]
-            cache_start_date = cached_data.index[0]
-            
-            # 3. 抽样检查：取最近 sample_days 天的数据
-            sample_cached = cached_data.tail(sample_days)
-            
-            # 计算样本的开始日期
-            sample_start_date = sample_cached.index[0].strftime('%Y%m%d')
-            
-            # 4. 从 TQ 实时获取相同样本的数据
             raw_sample = tq_get_market_data_func(
-                stock_list=[stock_code],
+                stock_list=query_stocks,
                 field_list=['Close'],
                 period=period,
-                start_time=sample_start_date,
+                start_time=min_sample_start_date,
                 dividend_type='front'
             )
-            
-            if 'Close' not in raw_sample or stock_code not in raw_sample['Close'].columns:
-                return False, "无法获取对比数据，假设缓存有效"
-            
-            sample_from_tq = raw_sample['Close'][stock_code]
-            
-            # 5. 对比数据
-            cached_prices = sample_cached['Close'].values
-            tq_prices = sample_from_tq.tail(sample_days).values
-            
-            # 确保长度一致
-            min_len = min(len(cached_prices), len(tq_prices))
-            if min_len == 0:
-                return True, "对比数据为空，需要刷新"
-            
-            cached_prices = cached_prices[-min_len:]
-            tq_prices = tq_prices[-min_len:]
-            
-            # 6. 计算相对差异
-            with np.errstate(divide='ignore', invalid='ignore'):
-                diff_ratio = np.abs(cached_prices - tq_prices) / np.where(tq_prices != 0, tq_prices, 1)
-                max_diff = np.nanmax(diff_ratio)
-            
-            # 7. 判断是否需要刷新
-            if max_diff > self.PRICE_DIFF_THRESHOLD:
-                return True, f"检测到价格差异 {max_diff:.2%}，可能有除权除息"
-            
-            return False, None
-            
         except Exception as e:
-            logger.warning(f"验证缓存时出错 {stock_code}: {e}")
-            return False, f"验证过程出错: {e}"
+            logger.warning(f"批量获取对比数据失败: {e}", exc_info=True)
+            for stock_code in query_stocks:
+                result[stock_code] = (True, f"批量获取对比数据失败: {e}")
+            return result
+
+        close_data = raw_sample.get('Close') if isinstance(raw_sample, dict) else None
+        if close_data is None:
+            for stock_code in query_stocks:
+                result[stock_code] = (True, "对比数据缺少Close字段，触发安全刷新")
+            return result
+
+        for stock_code in query_stocks:
+            if stock_code in result:
+                continue
+            try:
+                if stock_code not in close_data.columns:
+                    result[stock_code] = (True, "对比数据缺少该股票字段，触发安全刷新")
+                    continue
+
+                cached_close = sample_cached_map[stock_code].dropna()
+                tq_close = close_data[stock_code].dropna().tail(sample_days)
+                if len(cached_close) == 0 or len(tq_close) == 0:
+                    result[stock_code] = (True, "对比数据为空，需要刷新")
+                    continue
+
+                cached_aligned = cached_close.copy()
+                tq_aligned = tq_close.copy()
+                if not isinstance(cached_aligned.index, pd.DatetimeIndex):
+                    cached_aligned.index = pd.to_datetime(cached_aligned.index)
+                if not isinstance(tq_aligned.index, pd.DatetimeIndex):
+                    tq_aligned.index = pd.to_datetime(tq_aligned.index)
+                cached_aligned.index = cached_aligned.index.normalize()
+                tq_aligned.index = tq_aligned.index.normalize()
+
+                aligned = pd.concat(
+                    [cached_aligned.rename('cached'), tq_aligned.rename('tq')],
+                    axis=1,
+                    join='inner'
+                ).dropna()
+
+                if len(aligned) > 0:
+                    cached_prices = aligned['cached'].values
+                    tq_prices = aligned['tq'].values
+                else:
+                    min_len = min(len(cached_close), len(tq_close))
+                    if min_len == 0:
+                        result[stock_code] = (True, "对比数据为空，需要刷新")
+                        continue
+                    cached_prices = cached_close.values[-min_len:]
+                    tq_prices = tq_close.values[-min_len:]
+
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    diff_ratio = np.abs(cached_prices - tq_prices) / np.where(tq_prices != 0, tq_prices, 1)
+                    max_diff = np.nanmax(diff_ratio)
+
+                if max_diff > self.PRICE_DIFF_THRESHOLD:
+                    result[stock_code] = (True, f"检测到价格差异 {max_diff:.2%}，可能有除权除息")
+                else:
+                    result[stock_code] = (False, None)
+            except Exception as e:
+                logger.warning(f"批量校验单股失败 {stock_code}: {e}", exc_info=True)
+                result[stock_code] = (True, f"批量校验失败: {e}")
+
+        return result
     
     def get_cache_refresh_recommendations(
         self,
@@ -216,31 +287,55 @@ class CacheValidator:
         Returns:
             是否需要刷新
         """
-        # 1. 基础验证
-        is_valid, reason = self.validate_market_cache(stock_code, period)
-        
-        if not is_valid:
-            logger.info(f"{stock_code} 缓存验证失败: {reason}")
-            return True
-        
-        # 2. 如果缓存较新（<7天），跳过详细检查
-        cache_file = self.cache_manager._get_market_cache_path(stock_code, period)
-        meta = self.cache_manager._load_cache_meta(cache_file)
-        
-        if meta and not force_check:
-            save_time = datetime.fromisoformat(meta.get('save_time', '2000-01-01'))
-            if datetime.now() - save_time < timedelta(days=7):
-                return False  # 缓存很新，不需要刷新
-        
-        # 3. 详细检查除权除息影响
-        need_refresh, reason = self.check_dividend_impact(
-            stock_code, period, tq_get_market_data_func
+        batch_result = self.smart_cache_refresh_batch(
+            stock_list=[stock_code],
+            period=period,
+            tq_get_market_data_func=tq_get_market_data_func,
+            force_check=force_check
         )
-        
-        if need_refresh and reason:
-            logger.info(f"{stock_code} 需要刷新: {reason}")
-        
-        return need_refresh
+        return batch_result.get(stock_code, True)
+
+    def smart_cache_refresh_batch(
+        self,
+        stock_list: List[str],
+        period: str,
+        tq_get_market_data_func,
+        force_check: bool = False
+    ) -> Dict[str, bool]:
+        """批量智能缓存刷新决策"""
+        decision_map: Dict[str, bool] = {}
+        need_detail_check: List[str] = []
+
+        for stock_code in stock_list:
+            is_valid, reason = self.validate_market_cache(stock_code, period)
+            if not is_valid:
+                logger.info(f"{stock_code} 缓存验证失败: {reason}")
+                decision_map[stock_code] = True
+                continue
+
+            cache_file = self._resolve_market_cache_file(stock_code, period)
+            meta = self.cache_manager._load_cache_meta(cache_file)
+            if meta and not force_check:
+                save_time = datetime.fromisoformat(meta.get('save_time', '2000-01-01'))
+                if datetime.now() - save_time < timedelta(days=7):
+                    decision_map[stock_code] = False
+                    continue
+
+            need_detail_check.append(stock_code)
+
+        if need_detail_check:
+            impact_result = self.check_dividend_impact_batch(
+                stock_list=need_detail_check,
+                period=period,
+                tq_get_market_data_func=tq_get_market_data_func
+            )
+            for stock_code in need_detail_check:
+                need_refresh, reason = impact_result.get(stock_code, (True, "批量除权校验未返回结果"))
+                if need_refresh and reason:
+                    logger.info(f"{stock_code} 需要刷新: {reason}")
+                decision_map[stock_code] = need_refresh
+
+        return decision_map
 
 
 def validate_and_refresh_cache(
@@ -270,8 +365,7 @@ def validate_and_refresh_cache(
     )
     
     if need_refresh and auto_refresh:
-        # 删除旧缓存，下次获取时会自动重新缓存
-        cache_file = cache_manager._get_market_cache_path(stock_code, period)
+        cache_file = validator._resolve_market_cache_file(stock_code, period)
         meta_file = cache_manager._get_cache_meta_path(cache_file)
         
         if cache_file.exists():
@@ -283,3 +377,36 @@ def validate_and_refresh_cache(
         return False  # 返回False表示需要重新获取
     
     return not need_refresh
+
+
+def validate_and_refresh_cache_batch(
+    stock_list: List[str],
+    period: str,
+    cache_manager,
+    tq_get_market_data_func,
+    auto_refresh: bool = True
+) -> Dict[str, bool]:
+    """批量验证并刷新缓存的便捷函数"""
+    validator = CacheValidator(cache_manager)
+    refresh_map = validator.smart_cache_refresh_batch(
+        stock_list=stock_list,
+        period=period,
+        tq_get_market_data_func=tq_get_market_data_func
+    )
+
+    result_map: Dict[str, bool] = {}
+    for stock_code in stock_list:
+        need_refresh = refresh_map.get(stock_code, True)
+        if need_refresh and auto_refresh:
+            cache_file = validator._resolve_market_cache_file(stock_code, period)
+            meta_file = cache_manager._get_cache_meta_path(cache_file)
+            if cache_file.exists():
+                cache_file.unlink()
+            if meta_file.exists():
+                meta_file.unlink()
+            logger.info(f"{stock_code} 缓存已标记为刷新")
+            result_map[stock_code] = False
+        else:
+            result_map[stock_code] = not need_refresh
+
+    return result_map
