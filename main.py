@@ -1,17 +1,8 @@
-import json
-import os
-import queue
-import sys
-import threading
-import tkinter as tk
-from tkinter import messagebox
-from tkinter import ttk
 
-import customtkinter as ctk
-import requests
+import os
+import sys
 from dotenv import load_dotenv
-from openai import OpenAI
-import httpx
+
 
 # 加载 .env 环境变量
 load_dotenv()
