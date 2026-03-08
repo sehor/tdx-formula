@@ -7,8 +7,8 @@ import pandas as pd
 import re
 from typing import Dict, Any, List, Optional
 
-from .tdx_formula_parser import TDXFormulaParser
-from .tdx_data_service import TDXDataService, get_data_service
+from tdx_tq.formula.tdx_formula_parser import TDXFormulaParser
+from tdx_tq.data.tdx_data_service import TDXDataService, get_data_service
 
 
 class TDXFormulaEngine:
@@ -53,7 +53,7 @@ class TDXFormulaEngine:
 
         # 从 tdx_func 导入（作为 MyTT 的补充或替代）
         try:
-            from . import tdx_func
+            from tdx_tq.formula import tdx_func
             import types
             for name in dir(tdx_func):
                 if not name.startswith('_') and not isinstance(getattr(tdx_func, name), types.ModuleType):

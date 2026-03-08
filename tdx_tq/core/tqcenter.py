@@ -18,10 +18,10 @@ import inspect
 def _load_dll_from_settings() -> tuple:
     """从 settings.json 读取 DLL 路径并加载，返回 (global_dll_path, dll)。"""
     try:
-        from tdx_tq.settings_manager import get_dll_path
+        from .settings_manager import get_dll_path
     except ImportError:
         try:
-            from settings_manager import get_dll_path
+            from tdx_tq.core.settings_manager import get_dll_path
         except ImportError:
             # 兜底：直接读取 settings.json
             import json as _json

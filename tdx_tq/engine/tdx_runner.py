@@ -1,8 +1,8 @@
 import pandas as pd
 import numpy as np
-import tdx_func as func
-from tqcenter import tq
-from tdx_data_service import get_data_service
+from tdx_tq.formula import tdx_func as func
+from tdx_tq.core.tqcenter import tq
+from tdx_tq.data.tdx_data_service import get_data_service
 
 def parse_tdx_formula(formula_str):
     """

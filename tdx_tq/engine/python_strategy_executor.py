@@ -10,24 +10,24 @@ if current_dir not in sys.path:
     sys.path.append(current_dir)
 
 try:
-    from tqcenter import tq
+    from tdx_tq.core.tqcenter import tq
 except ImportError:
     # 如果作为独立脚本运行且 tqcenter 在同一目录下
-    import tqcenter
-    tq = tqcenter.tq
+    try:
+        from ..core.tqcenter import tq
+    except ImportError:
+        import tqcenter
+        tq = tqcenter.tq
 
 # 尝试导入 MyTT 或本地 tdx_func
 try:
     from MyTT import *
 except ImportError:
     try:
-        # 尝试从当前包导入 tdx_func
-        from .tdx_func import *
+        # 尝试从 tdx_tq.formula 导入 tdx_func
+        from tdx_tq.formula.tdx_func import *
     except ImportError:
-        try:
-            from tdx_func import *
-        except ImportError:
-            print("Warning: MyTT or tdx_func not found. Strategy functions may fail.")
+        print("Warning: MyTT or tdx_func not found. Strategy functions may fail.")
 
 class PythonStrategyExecutor:
     """

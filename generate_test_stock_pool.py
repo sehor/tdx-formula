@@ -12,8 +12,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--size", type=int, default=300, help="提取股票数量，默认 300")
     parser.add_argument(
         "--output",
-        default="tdx_tq/test_stock_pool_300.txt",
-        help="输出文件路径，默认 tdx_tq/test_stock_pool_300.txt",
+        default="tdx_tq/tests/test_stock_pool_300.txt",
+        help="输出文件路径，默认 tdx_tq/tests/test_stock_pool_300.txt",
     )
     return parser.parse_args()
 

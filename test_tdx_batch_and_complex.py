@@ -13,7 +13,7 @@ sys.path.append(os.path.join(os.getcwd(), 'tdx_tq'))
 sys.modules['tqcenter'] = MagicMock()
 sys.modules['tqcenter'].tq = MagicMock()
 
-from tdx_tq.tdx_executor import TDXExecutor
+from tdx_tq import TDXExecutor
 
 class TestTDXExecutorBatch(unittest.TestCase):
     def setUp(self):

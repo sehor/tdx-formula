@@ -1,6 +1,16 @@
 import numpy as np 
 import pandas as pd 
-from tqcenter import tq
+try:
+    from tdx_tq.core.tqcenter import tq
+except ImportError:
+    # 尝试相对导入
+    import sys
+    import os
+    # 添加项目根目录到 sys.path
+    project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if project_root not in sys.path:
+        sys.path.append(project_root)
+    from tdx_tq.core.tqcenter import tq
 import time
 import json
 

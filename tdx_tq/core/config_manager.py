@@ -23,7 +23,7 @@ class ConfigManager:
         """
         if config_file is None:
             # 默认配置文件路径：程序所在目录
-            current_dir = Path(__file__).parent.parent
+            current_dir = Path(__file__).parent.parent.parent
             config_file = current_dir / "config.json"
         
         self.config_file = Path(config_file)

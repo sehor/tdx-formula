@@ -10,16 +10,16 @@ parent_dir = os.path.dirname(current_dir)
 if parent_dir not in sys.path:
     sys.path.append(parent_dir)
 
-from tdx_tq.tdx_data_service import TDXDataService
-from tdx_tq.tdx_executor import TDXFormulaEngine
-from tdx_tq.tdx_func import (
+from tdx_tq import TDXDataService
+from tdx_tq import TDXFormulaEngine
+from tdx_tq.formula.tdx_func import (
     set_financial_data_cache,
     get_financial_data_cache,
     set_current_stock_code,
     DYNAINFO,
     clear_financial_data_cache
 )
-from tdx_tq.tqcenter import tq
+from tdx_tq import tq
 
 
 def test_financial_data_api():

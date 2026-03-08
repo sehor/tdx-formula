@@ -18,7 +18,7 @@ def _get_settings_file() -> Path:
     
     # 源码开发环境
     _MODULE_DIR = Path(__file__).parent
-    _PROJECT_ROOT = _MODULE_DIR.parent
+    _PROJECT_ROOT = _MODULE_DIR.parent.parent
     return _PROJECT_ROOT / "settings.json"
 
 SETTINGS_FILE = _get_settings_file()

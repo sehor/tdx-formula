@@ -4,7 +4,7 @@ import os
 # 添加项目根目录到路径
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from tdx_tq.tqcenter import tq
+from tdx_tq import tq
 import pandas as pd
 import json
 

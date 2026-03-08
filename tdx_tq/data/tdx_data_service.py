@@ -15,10 +15,10 @@ if current_dir not in sys.path:
     sys.path.append(current_dir)
 
 try:
-    from .tqcenter import tq
+    from tdx_tq.core.tqcenter import tq
 except ImportError:
     try:
-        from tqcenter import tq
+        from ..core.tqcenter import tq
     except ImportError:
         import tqcenter
         tq = tqcenter.tq

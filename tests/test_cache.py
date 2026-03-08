@@ -13,8 +13,8 @@ project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
-from tdx_tq.tdx_data_service import TDXDataService, get_cache_stats, clear_data_cache
-from tdx_tq.cache_manager import get_cache_manager
+from tdx_tq import TDXDataService, get_cache_stats, clear_data_cache
+from tdx_tq import get_cache_manager
 
 
 def test_basic_cache():

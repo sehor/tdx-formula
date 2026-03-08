@@ -8,8 +8,8 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 if current_dir not in sys.path:
     sys.path.append(current_dir)
 
-from tdx_tq.tdx_executor import TDXExecutor
-from tdx_tq.tqcenter import tq
+from tdx_tq import TDXExecutor
+from tdx_tq import tq
 
 
 def _safe_call(step_name, fn):

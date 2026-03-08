@@ -18,7 +18,7 @@ project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
-from tdx_tq.tqcenter import tq
+from tdx_tq import tq
 
 
 def measure_single_snapshot(stock_code: str) -> tuple[float, dict]:
