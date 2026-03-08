@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any
 
 class StrategyRunnerService:
@@ -125,3 +126,88 @@ class StrategyRunnerService:
         )
         if not push_result:
             raise RuntimeError("推送失败：TQ 接口返回空结果，请检查客户端连接状态")
+
+    def monitor_once(
+        self,
+        formula: str,
+        stock_list: list[str],
+        period: str = "1d",
+        batch_size: int = 200,
+    ) -> dict:
+        """执行一轮看盘扫描并返回命中结果。"""
+        if not formula:
+            raise ValueError("看盘失败：公式不能为空")
+        if not stock_list:
+            raise ValueError("看盘失败：监控股票列表不能为空")
+        if batch_size <= 0:
+            raise ValueError("看盘失败：batch_size 必须大于 0")
+
+        self._initialize_tq()
+
+        total = len(stock_list)
+        triggered: list[str] = []
+        failed_count = 0
+
+        for i in range(0, total, batch_size):
+            batch = stock_list[i : i + batch_size]
+            results = self.executor.execute_batch(
+                stock_list=batch,
+                formula=formula,
+                period=period,
+                count=250,
+            )
+            for res in results:
+                if res.get("success") and res.get("is_triggered"):
+                    triggered.append(res["stock_code"])
+                elif not res.get("success"):
+                    failed_count += 1
+
+        return {
+            "total": total,
+            "triggered": triggered,
+            "failed_count": failed_count,
+            "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+
+    def push_monitor_alert(self, block_name: str, stocks: list[str], reason: str = "盘中条件触发"):
+        """将看盘命中结果推送到通达信。"""
+        if not block_name:
+            raise ValueError("推送失败：板块名称不能为空")
+        if not stocks:
+            raise ValueError("推送失败：股票列表不能为空")
+
+        self._initialize_tq()
+        self.tq.create_sector(block_code=block_name, block_name=block_name)
+        push_result = self.tq.send_user_block(
+            block_code=block_name,
+            stocks=stocks,
+            show=False,
+        )
+        if not isinstance(push_result, dict) or push_result.get("ErrorId") != "0":
+            raise RuntimeError(f"推送失败：send_user_block 返回异常 {push_result}")
+
+        snapshot = self.tq.get_market_data(
+            stock_list=stocks,
+            field_list=["Close", "Volume"],
+            period="1d",
+            count=2,
+        )
+        if "Close" not in snapshot or "Volume" not in snapshot:
+            raise RuntimeError("推送失败：无法获取预警所需的 Close/Volume 数据")
+
+        now_str = datetime.now().strftime("%Y%m%d%H%M%S")
+        time_list = [now_str] * len(stocks)
+        close_list = [f'{self._get_latest_value(snapshot, "Close", s):.3f}' for s in stocks]
+        volum_list = [f'{self._get_latest_value(snapshot, "Volume", s):.0f}' for s in stocks]
+        reason_list = [reason] * len(stocks)
+        warn_result = self.tq.send_warn(
+            stock_list=stocks,
+            time_list=time_list,
+            price_list=close_list,
+            close_list=close_list,
+            volum_list=volum_list,
+            reason_list=reason_list,
+            count=len(stocks),
+        )
+        if not isinstance(warn_result, dict) or warn_result.get("ErrorId") != "0":
+            raise RuntimeError(f"推送失败：send_warn 返回异常 {warn_result}")

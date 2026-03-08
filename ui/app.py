@@ -1,6 +1,7 @@
 import os
 import queue
 import threading
+import time
 import tkinter as tk
 from tkinter import messagebox
 from tkinter import ttk
@@ -54,14 +55,17 @@ class TDXTkApp(ctk.CTk):
         self._is_running = False
         self._is_ai_generating = False
         self._is_pushing = False
+        self._is_monitoring = False
+        self._monitor_stop_event = threading.Event()
         self._worker_queue: queue.Queue = queue.Queue()
         self.condition_rows: list[dict] = []
         self.current_formula = ""
         self.latest_selected_stocks: list[str] = []
+        self.latest_builder_selected_stocks: list[str] = []
         self.latest_selected_details: list[dict] = []
         self.latest_failed_count = 0
         self.status_var = tk.StringVar(value="就绪")
-        self.current_page = "ai"  # 当前页面：ai / builder / settings
+        self.current_page = "ai"  # 当前页面：ai / builder / monitor / settings
 
         self._build_layout()
         self._init_provider_and_model()
@@ -124,6 +128,20 @@ class TDXTkApp(ctk.CTk):
         )
         self.builder_nav_btn.pack(fill="x", pady=(0, 12))
 
+        self.monitor_nav_btn = ctk.CTkButton(
+            nav_frame,
+            text="🛰 看盘",
+            font=("微软雅黑", 13),
+            height=50,
+            corner_radius=10,
+            command=lambda: self._switch_page("monitor"),
+            fg_color="transparent",
+            hover_color="#2a3a4a",
+            border_width=2,
+            border_color=self.COLOR_BORDER
+        )
+        self.monitor_nav_btn.pack(fill="x", pady=(0, 12))
+
         # 设置按钮
         self.settings_nav_btn = ctk.CTkButton(
             nav_frame,
@@ -167,6 +185,7 @@ class TDXTkApp(ctk.CTk):
         # 创建页面（周期选择放在页面内）
         self._create_ai_page()
         self._create_builder_page()
+        self._create_monitor_page()
         self._create_settings_page()
 
         # 默认显示 AI 页面
@@ -185,25 +204,34 @@ class TDXTkApp(ctk.CTk):
 
         self.ai_nav_btn.configure(**(active_cfg if page == "ai" else inactive_cfg))
         self.builder_nav_btn.configure(**(active_cfg if page == "builder" else inactive_cfg))
+        self.monitor_nav_btn.configure(**(active_cfg if page == "monitor" else inactive_cfg))
         self.settings_nav_btn.configure(**(active_cfg if page == "settings" else inactive_cfg))
 
         # 显示对应页面，隐藏其他
         if page == "ai":
             self.ai_page_frame.pack(fill="x", pady=(0, 20))
             self.builder_page_frame.pack_forget()
+            self.monitor_page_frame.pack_forget()
             self.settings_page_frame.pack_forget()
         elif page == "builder":
             self.ai_page_frame.pack_forget()
             self.builder_page_frame.pack(fill="x", pady=(0, 20))
+            self.monitor_page_frame.pack_forget()
+            self.settings_page_frame.pack_forget()
+        elif page == "monitor":
+            self.ai_page_frame.pack_forget()
+            self.builder_page_frame.pack_forget()
+            self.monitor_page_frame.pack(fill="x", pady=(0, 20))
             self.settings_page_frame.pack_forget()
         else:  # settings
             self.ai_page_frame.pack_forget()
             self.builder_page_frame.pack_forget()
+            self.monitor_page_frame.pack_forget()
             self.settings_page_frame.pack(fill="x", pady=(0, 20))
 
         # 执行区域仅在非设置页显示
         if hasattr(self, 'exec_frame'):
-            if page == "settings":
+            if page in ("settings", "monitor"):
                 self.exec_frame.pack_forget()
             else:
                 self.exec_frame.pack_forget()
@@ -602,6 +630,188 @@ class TDXTkApp(ctk.CTk):
                 text=f"❌ 保存失败：{ex}",
                 text_color=self.COLOR_DANGER
             )
+
+    def _create_monitor_page(self):
+        """创建独立的看盘页面。"""
+        self.monitor_page_frame = ctk.CTkFrame(self.canvas, fg_color="transparent")
+
+        ctk.CTkLabel(
+            self.monitor_page_frame,
+            text="实时看盘策略",
+            font=self.HEADER_FONT,
+            text_color=self.COLOR_ACCENT,
+            anchor="w"
+        ).pack(fill="x", pady=(0, 15))
+
+        formula_card = ctk.CTkFrame(self.monitor_page_frame, fg_color=self.COLOR_CARD, corner_radius=10)
+        formula_card.pack(fill="x", pady=(0, 12))
+
+        ctk.CTkLabel(
+            formula_card,
+            text="📝 看盘策略公式",
+            font=self.UI_FONT,
+            text_color=self.COLOR_ACCENT,
+            anchor="w"
+        ).pack(fill="x", padx=15, pady=(12, 8))
+
+        self.monitor_formula_text = ctk.CTkTextbox(
+            formula_card,
+            height=90,
+            font=self.CODE_FONT,
+            border_width=1,
+            border_color=self.COLOR_BORDER,
+            corner_radius=8
+        )
+        self.monitor_formula_text.pack(fill="x", padx=15, pady=(0, 10))
+
+        monitor_card = ctk.CTkFrame(self.monitor_page_frame, fg_color=self.COLOR_CARD, corner_radius=10)
+        monitor_card.pack(fill="x")
+
+        ctk.CTkLabel(
+            monitor_card,
+            text="⚙ 看盘参数",
+            font=self.UI_FONT,
+            text_color=self.COLOR_ACCENT,
+            anchor="w"
+        ).pack(fill="x", padx=15, pady=(12, 8))
+
+        monitor_row = ctk.CTkFrame(monitor_card, fg_color="transparent")
+        monitor_row.pack(fill="x", padx=15, pady=(0, 10))
+
+        self.monitor_scope_cb = ctk.CTkComboBox(
+            monitor_row,
+            values=["条件选股结果", "全市场"],
+            width=140,
+            font=self.UI_FONT
+        )
+        self.monitor_scope_cb.set("条件选股结果")
+        self.monitor_scope_cb.pack(side="left", padx=(0, 8))
+
+        self.monitor_period_cb = ctk.CTkComboBox(
+            monitor_row,
+            width=120,
+            values=["日线", "周线", "月线", "5 分钟", "15 分钟", "30 分钟", "60 分钟"],
+            font=self.UI_FONT,
+            border_color=self.COLOR_BORDER
+        )
+        self.monitor_period_cb.set("日线")
+        self.monitor_period_cb.pack(side="left", padx=(0, 8))
+
+        self.monitor_interval_entry = ctk.CTkEntry(
+            monitor_row,
+            font=self.UI_FONT,
+            border_color=self.COLOR_BORDER,
+            corner_radius=6,
+            height=32,
+            width=90
+        )
+        self.monitor_interval_entry.insert(0, "10")
+        self.monitor_interval_entry.pack(side="left", padx=(0, 8))
+
+        self.monitor_block_entry = ctk.CTkEntry(
+            monitor_row,
+            font=self.UI_FONT,
+            border_color=self.COLOR_BORDER,
+            corner_radius=6,
+            height=32,
+            width=180
+        )
+        self.monitor_block_entry.insert(0, "盘中预警")
+        self.monitor_block_entry.pack(side="left", padx=(0, 8))
+
+        self.monitor_start_button = ctk.CTkButton(
+            monitor_row,
+            text="▶ 开始看盘",
+            command=self.start_monitoring,
+            font=self.UI_FONT,
+            fg_color=self.COLOR_BUTTON_RUN,
+            hover_color=self.COLOR_BUTTON_RUN_HOVER,
+            height=32,
+            width=120,
+            corner_radius=6
+        )
+        self.monitor_start_button.pack(side="left", padx=(0, 8))
+
+        self.monitor_stop_button = ctk.CTkButton(
+            monitor_row,
+            text="■ 停止看盘",
+            command=self.stop_monitoring,
+            font=self.UI_FONT,
+            fg_color=self.COLOR_DANGER,
+            hover_color="#D0888A",
+            height=32,
+            width=120,
+            corner_radius=6,
+            state="disabled"
+        )
+        self.monitor_stop_button.pack(side="left")
+
+        ctk.CTkLabel(
+            monitor_card,
+            text="提示：选择“条件选股结果”时，将使用最近一次在“条件组合”页面选出的股票作为看盘标的。",
+            font=("微软雅黑", 10),
+            text_color="#888",
+            anchor="w",
+            justify="left"
+        ).pack(fill="x", padx=15, pady=(0, 12))
+
+        result_card = ctk.CTkFrame(self.monitor_page_frame, fg_color=self.COLOR_CARD, corner_radius=10)
+        result_card.pack(fill="x", pady=(12, 0))
+
+        ctk.CTkLabel(
+            result_card,
+            text="📡 看盘命中记录",
+            font=self.UI_FONT,
+            text_color=self.COLOR_ACCENT,
+            anchor="w"
+        ).pack(fill="x", padx=15, pady=(12, 8))
+
+        result_list_frame = ctk.CTkFrame(result_card, fg_color="transparent")
+        result_list_frame.pack(fill="x", padx=15, pady=(0, 10))
+
+        monitor_columns = ("time", "stock_code", "status")
+        self.monitor_hit_tree = ttk.Treeview(
+            result_list_frame,
+            columns=monitor_columns,
+            show="headings",
+            height=7
+        )
+        self.monitor_hit_tree.heading("time", text="时间")
+        self.monitor_hit_tree.heading("stock_code", text="代码")
+        self.monitor_hit_tree.heading("status", text="状态")
+
+        self.monitor_hit_tree.column("time", width=180, anchor="center")
+        self.monitor_hit_tree.column("stock_code", width=120, anchor="center")
+        self.monitor_hit_tree.column("status", width=420, anchor="w")
+        self.monitor_hit_tree.pack(side="left", fill="x", expand=True)
+
+        monitor_scroll = ttk.Scrollbar(
+            result_list_frame,
+            orient="vertical",
+            command=self.monitor_hit_tree.yview
+        )
+        monitor_scroll.pack(side="right", fill="y")
+        self.monitor_hit_tree.configure(yscrollcommand=monitor_scroll.set)
+
+        ctk.CTkLabel(
+            result_card,
+            text="🧾 看盘状态日志",
+            font=self.UI_FONT,
+            text_color=self.COLOR_ACCENT,
+            anchor="w"
+        ).pack(fill="x", padx=15, pady=(0, 8))
+
+        self.monitor_log_text = ctk.CTkTextbox(
+            result_card,
+            height=90,
+            font=("Consolas", 10),
+            border_width=1,
+            border_color=self.COLOR_BORDER,
+            corner_radius=8
+        )
+        self.monitor_log_text.pack(fill="x", padx=15, pady=(0, 12))
+        self.monitor_log_text.insert("1.0", "等待看盘启动...\n")
+        self.monitor_log_text.configure(state="disabled")
 
     def _build_execution_area(self):
         """构建执行区域（选股结果和推送区域，放在canvas内随页面滚动）。"""
@@ -1040,6 +1250,40 @@ class TDXTkApp(ctk.CTk):
             if self.latest_selected_stocks:
                 self.push_button.configure(state="normal")
 
+    def _set_monitor_state(self, is_monitoring: bool):
+        """设置看盘运行态。"""
+        self._is_monitoring = is_monitoring
+        if is_monitoring:
+            self.monitor_start_button.configure(state="disabled", text="⏳ 看盘中...")
+            self.monitor_stop_button.configure(state="normal")
+        else:
+            self.monitor_start_button.configure(state="normal", text="▶ 开始看盘")
+            self.monitor_stop_button.configure(state="disabled")
+
+    def _append_monitor_log(self, text: str):
+        """追加看盘状态日志。"""
+        if not hasattr(self, "monitor_log_text"):
+            return
+        self.monitor_log_text.configure(state="normal")
+        self.monitor_log_text.insert("end", f"{text}\n")
+        self.monitor_log_text.see("end")
+        line_count = int(self.monitor_log_text.index("end-1c").split(".")[0])
+        if line_count > 300:
+            self.monitor_log_text.delete("1.0", "5.0")
+        self.monitor_log_text.configure(state="disabled")
+
+    def _append_monitor_hits(self, ts: str, codes: list[str], status: str):
+        """追加看盘命中记录。"""
+        if not hasattr(self, "monitor_hit_tree"):
+            return
+        for code in codes:
+            self.monitor_hit_tree.insert("", tk.END, values=(ts, code, status))
+        children = self.monitor_hit_tree.get_children()
+        overflow = len(children) - 500
+        if overflow > 0:
+            for item in children[:overflow]:
+                self.monitor_hit_tree.delete(item)
+
     def run_strategy(self):
         """启动选股执行线程。"""
         if self._is_running:
@@ -1049,6 +1293,7 @@ class TDXTkApp(ctk.CTk):
             self._show_error("TQ接口未连接，请先在「设置」页面配置正确的 TPythClient.dll 路径后重启程序")
             self._switch_page("settings")
             return
+        source_page = self.current_page
         formula = self._get_execution_formula()
         if not formula:
             self._show_error("请先生成或输入策略公式")
@@ -1064,13 +1309,13 @@ class TDXTkApp(ctk.CTk):
 
         worker = threading.Thread(
             target=self._run_selection_worker,
-            args=(formula, period),
+            args=(formula, period, source_page),
             daemon=True,
         )
         worker.start()
         self.after(100, self._poll_worker_messages)
 
-    def _run_selection_worker(self, formula: str, period: str):
+    def _run_selection_worker(self, formula: str, period: str, source_page: str):
         """在线程中执行选股。"""
         try:
             result = self.runner.select_stocks(
@@ -1078,7 +1323,7 @@ class TDXTkApp(ctk.CTk):
                 period=period,
                 on_progress=lambda done, total: self._worker_queue.put(("progress", done, total)),
             )
-            self._worker_queue.put(("done", result))
+            self._worker_queue.put(("done", result, source_page))
         except Exception as ex:
             self._worker_queue.put(("error", ex))
 
@@ -1112,6 +1357,121 @@ class TDXTkApp(ctk.CTk):
         worker.start()
         # 启动轮询检查结果
         self.after(100, self._poll_worker_messages)
+
+    def start_monitoring(self):
+        """启动看盘线程。"""
+        if self._is_monitoring:
+            self._show_error("实时看盘已在运行")
+            return
+        if self._is_running or self._is_pushing:
+            self._show_error("已有任务正在进行中，请稍候")
+            return
+        if self.runner is None:
+            self._show_error("TQ接口未连接，请先在「设置」页面配置正确的 TPythClient.dll 路径后重启程序")
+            self._switch_page("settings")
+            return
+
+        formula = self.monitor_formula_text.get("1.0", "end-1c").strip()
+        if not formula:
+            self._show_error("请先输入看盘策略公式")
+            return
+
+        try:
+            interval_seconds = int(self.monitor_interval_entry.get().strip())
+        except ValueError:
+            self._show_error("轮询秒数必须是整数")
+            return
+        if interval_seconds < 3:
+            self._show_error("轮询秒数不能小于 3 秒")
+            return
+
+        block_name = self.monitor_block_entry.get().strip()
+        if not block_name:
+            self._show_error("请输入看盘推送板块名称")
+            return
+
+        scope = self.monitor_scope_cb.get().strip() or "条件选股结果"
+        if scope == "条件选股结果" and not self.latest_builder_selected_stocks:
+            self._show_error("当前没有条件选股结果，请先在“条件组合”页面完成选股")
+            return
+
+        period_cn = self.monitor_period_cb.get().strip()
+        period = self.period_map.get(period_cn, "1d")
+
+        self._monitor_stop_event.clear()
+        if hasattr(self, "monitor_hit_tree"):
+            for item in self.monitor_hit_tree.get_children():
+                self.monitor_hit_tree.delete(item)
+        if hasattr(self, "monitor_log_text"):
+            self.monitor_log_text.configure(state="normal")
+            self.monitor_log_text.delete("1.0", "end")
+            self.monitor_log_text.configure(state="disabled")
+        self._set_monitor_state(True)
+        self._set_status("实时看盘已启动")
+        self._append_monitor_log(f"启动看盘：范围={scope} 周期={period} 间隔={interval_seconds}s 板块={block_name}")
+
+        worker = threading.Thread(
+            target=self._run_monitor_worker,
+            args=(formula, period, interval_seconds, block_name, scope),
+            daemon=True,
+        )
+        worker.start()
+        self.after(100, self._poll_worker_messages)
+
+    def stop_monitoring(self):
+        """停止看盘线程。"""
+        if not self._is_monitoring:
+            return
+        self._monitor_stop_event.set()
+        self._set_status("正在停止实时看盘...")
+
+    def _run_monitor_worker(self, formula: str, period: str, interval_seconds: int, block_name: str, scope: str):
+        """在线程中执行轮询看盘。"""
+        try:
+            if scope == "全市场":
+                self.runner._initialize_tq()
+                stock_list = self.runner.tq.get_stock_list("5")
+            else:
+                stock_list = list(self.latest_builder_selected_stocks)
+
+            if not stock_list:
+                raise RuntimeError("看盘失败：监控股票列表为空")
+
+            last_push_ts: dict[str, float] = {}
+            cooldown_seconds = max(interval_seconds * 3, 30)
+
+            while not self._monitor_stop_event.is_set():
+                result = self.runner.monitor_once(
+                    formula=formula,
+                    stock_list=stock_list,
+                    period=period,
+                )
+
+                now_ts = time.time()
+                triggered = result["triggered"]
+                fresh_hits = []
+                for code in triggered:
+                    if now_ts - last_push_ts.get(code, 0) >= cooldown_seconds:
+                        fresh_hits.append(code)
+
+                if fresh_hits:
+                    self.runner.push_monitor_alert(
+                        block_name=block_name,
+                        stocks=fresh_hits,
+                        reason=f"盘中策略触发 {result['ts']}",
+                    )
+                    for code in fresh_hits:
+                        last_push_ts[code] = now_ts
+                    self._worker_queue.put(("monitor_hit", result["ts"], fresh_hits, result["total"], result["failed_count"]))
+                else:
+                    self._worker_queue.put(("monitor_tick", result["ts"], result["total"], result["failed_count"]))
+
+                if self._monitor_stop_event.wait(interval_seconds):
+                    break
+        except Exception as ex:
+            self._worker_queue.put(("monitor_error", str(ex)))
+        finally:
+            self._worker_queue.put(("monitor_stopped",))
 
     def _run_push_worker(self, block_name: str, stocks: list[str]):
         """在后台线程中执行推送操作。"""
@@ -1156,11 +1516,13 @@ class TDXTkApp(ctk.CTk):
                 self.progress.set(ratio)
                 self._set_status(f"选股中：{done}/{total}")
             elif msg_type == "done":
-                _, result = msg
+                _, result, source_page = msg
                 selected = result["selected"]
                 selected_details = result.get("selected_details", [])
                 failed_count = result["failed_count"]
                 self.latest_selected_stocks = selected
+                if source_page == "builder":
+                    self.latest_builder_selected_stocks = list(selected)
                 self.latest_selected_details = selected_details
                 self.latest_failed_count = failed_count
                 self._refresh_selected_list(selected_details)
@@ -1208,9 +1570,28 @@ class TDXTkApp(ctk.CTk):
                 self._show_error(f"推送失败：{error}")
                 self.push_button.configure(state="normal", text="📤 推送到通达信")
                 self._is_pushing = False
+            elif msg_type == "monitor_tick":
+                _, ts, total, failed_count = msg
+                self._set_status(f"看盘中 {ts}：监控 {total} 只，失败 {failed_count} 只")
+                self._append_monitor_log(f"{ts} 心跳：监控 {total} 只，失败 {failed_count} 只")
+            elif msg_type == "monitor_hit":
+                _, ts, hits, total, failed_count = msg
+                self._set_status(f"看盘命中 {ts}：新增 {len(hits)} 只，监控 {total} 只，失败 {failed_count} 只")
+                self._append_monitor_hits(ts, hits, f"命中({len(hits)})")
+                self._append_monitor_log(f"{ts} 命中：{', '.join(hits)}")
+            elif msg_type == "monitor_error":
+                _, error = msg
+                self._set_status(f"看盘失败：{error}")
+                self._show_error(f"看盘失败：{error}")
+                self._monitor_stop_event.set()
+                self._append_monitor_log(f"错误：{error}")
+            elif msg_type == "monitor_stopped":
+                self._set_monitor_state(False)
+                self._set_status("实时看盘已停止")
+                self._append_monitor_log("看盘已停止")
 
         # 如果有任何任务正在运行，或者刚才处理过消息（可能还有后续消息），则继续轮询
-        if self._is_running or self._is_ai_generating or self._is_pushing or has_msg:
+        if self._is_running or self._is_ai_generating or self._is_pushing or self._is_monitoring or has_msg:
             self.after(100, self._poll_worker_messages)
         else:
             # 即使都不满足，我们也稍微等一下再检查，防止最后一条消息刚入队就被漏掉
