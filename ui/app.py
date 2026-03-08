@@ -318,13 +318,27 @@ class TDXTkApp(ctk.CTk):
                                      corner_radius=10)
         formula_card.pack(fill="x")
 
+        formula_header = ctk.CTkFrame(formula_card, fg_color="transparent")
+        formula_header.pack(fill="x", padx=15, pady=(12, 8))
         ctk.CTkLabel(
-            formula_card,
+            formula_header,
             text="📝 生成的通达信公式",
             font=self.UI_FONT,
             text_color=self.COLOR_ACCENT,
             anchor="w"
-        ).pack(fill="x", padx=15, pady=(12, 8))
+        ).pack(side="left")
+        self.copy_formula_btn = ctk.CTkButton(
+            formula_header,
+            text="📋 一键复制",
+            command=self.copy_ai_formula,
+            font=("微软雅黑", 10),
+            height=28,
+            width=96,
+            corner_radius=6,
+            fg_color=self.COLOR_PRIMARY,
+            hover_color=self.COLOR_PRIMARY_HOVER
+        )
+        self.copy_formula_btn.pack(side="right")
 
         self.ai_formula_text = ctk.CTkTextbox(
             formula_card, height=50, font=self.CODE_FONT,
@@ -1111,6 +1125,9 @@ class TDXTkApp(ctk.CTk):
     def _get_execution_formula(self) -> str:
         """读取执行区公式。"""
         if self.current_page == "ai":
+            hidden_formula = self.current_formula.strip()
+            if hidden_formula:
+                return hidden_formula
             return self.ai_formula_text.get("1.0", "end-1c").strip()
         else:
             return self.condition_formula_text.get("1.0", "end-1c").strip()
@@ -1158,10 +1175,20 @@ class TDXTkApp(ctk.CTk):
     def _run_ai_generation_worker(self, strategy: str, provider: str, model: str):
         """在后台线程中执行 AI 公式生成。"""
         try:
-            formula = self.generator.generate(strategy, provider, model)
-            self._worker_queue.put(("ai_gen_done", formula))
+            generated = self.generator.generate(strategy, provider, model)
+            self._worker_queue.put(("ai_gen_done", generated))
         except Exception as ex:
             self._worker_queue.put(("ai_gen_error", str(ex)))
+
+    def copy_ai_formula(self):
+        formula = self.ai_formula_text.get("1.0", "end-1c").strip()
+        if not formula:
+            self._show_error("当前没有可复制的公式")
+            return
+        self.clipboard_clear()
+        self.clipboard_append(formula)
+        self._set_status("已复制 Pascal 公式到剪贴板")
+        self._show_info("已复制 Pascal 公式")
 
     def fill_test_formula(self):
         """填充示例公式。"""
@@ -1544,10 +1571,12 @@ class TDXTkApp(ctk.CTk):
                 self._show_error(f"选股失败：{error}")
                 self._set_running_state(False)
             elif msg_type == "ai_gen_done":
-                _, formula = msg
+                _, generated = msg
+                display_formula = generated.get("display_formula", "").strip()
+                execution_formula = generated.get("execution_formula", "").strip()
                 self.ai_formula_text.delete("1.0", "end")
-                self.ai_formula_text.insert("1.0", formula)
-                self._set_execution_formula(formula)
+                self.ai_formula_text.insert("1.0", display_formula)
+                self._set_execution_formula(execution_formula)
                 self._set_status("代码生成成功")
                 self._show_info("公式生成成功")
                 self.gen_btn_ai.configure(state="normal", text="✨ 生成通达信选股公式")

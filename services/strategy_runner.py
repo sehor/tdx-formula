@@ -1,5 +1,10 @@
+import json
+import logging
+import re
 from datetime import datetime
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 class StrategyRunnerService:
     def __init__(self, executor: Any, tq: Any):
@@ -14,6 +19,101 @@ class StrategyRunnerService:
         except Exception as ex:
             raise RuntimeError(f"TQ 初始化失败：{ex}") from ex
 
+    def _parse_execution_steps(self, formula: str, default_period: str) -> list[dict]:
+        """将输入公式解析为执行步骤列表。"""
+        raw = (formula or "").strip()
+        if not raw:
+            logger.error("执行失败：公式为空")
+            raise ValueError("执行失败：公式不能为空")
+
+        if re.search(r'#[A-Za-z]+', raw):
+            logger.error("执行失败：检测到跨周期标记，当前执行器不支持直接解析 # 周期语法")
+            raise ValueError("执行失败：检测到 # 周期语法，请改用 JSON 执行计划")
+
+        if not raw.startswith("["):
+            return [{"period": default_period, "formula": raw}]
+
+        try:
+            steps = json.loads(raw)
+        except json.JSONDecodeError as ex:
+            logger.error("执行失败：JSON 执行计划解析失败", exc_info=True)
+            raise ValueError(f"执行失败：JSON 执行计划格式错误：{ex.msg}") from ex
+
+        if not isinstance(steps, list) or not steps:
+            logger.error("执行失败：JSON 执行计划为空或不是数组")
+            raise ValueError("执行失败：JSON 执行计划必须是非空数组")
+
+        normalized_steps = []
+        valid_periods = {"1m", "5m", "15m", "30m", "60m", "1d", "1w", "1M", "1q", "1y"}
+        period_rank = {"1m": 1, "5m": 2, "15m": 3, "30m": 4, "60m": 5, "1d": 6, "1w": 7, "1M": 8, "1q": 9, "1y": 10}
+        last_rank = float("inf")
+
+        for idx, step in enumerate(steps):
+            if not isinstance(step, dict):
+                logger.error("执行失败：JSON 执行计划第 %s 项不是对象", idx)
+                raise ValueError(f"执行失败：JSON 执行计划第 {idx + 1} 项必须是对象")
+            step_period = str(step.get("period", "")).strip()
+            step_formula = str(step.get("formula", "")).strip()
+            if not step_period or not step_formula:
+                logger.error("执行失败：JSON 执行计划第 %s 项缺少 period 或 formula", idx)
+                raise ValueError(f"执行失败：JSON 执行计划第 {idx + 1} 项缺少 period 或 formula")
+            if step_period not in valid_periods:
+                logger.error("执行失败：JSON 执行计划第 %s 项周期非法: %s", idx, step_period)
+                raise ValueError(f"执行失败：JSON 执行计划第 {idx + 1} 项周期非法：{step_period}")
+            if ":=" in step_formula or "#" in step_formula:
+                logger.error("执行失败：JSON 执行计划第 %s 项包含禁用语法", idx)
+                raise ValueError(f"执行失败：JSON 执行计划第 {idx + 1} 项不能包含 := 或 # 语法")
+            current_rank = period_rank[step_period]
+            if current_rank > last_rank:
+                logger.error("执行失败：JSON 执行计划周期顺序错误（应从大到小）")
+                raise ValueError("执行失败：JSON 执行计划必须按周期从大到小排序")
+            last_rank = current_rank
+            normalized_steps.append({"period": step_period, "formula": step_formula})
+
+        return normalized_steps
+
+    def _execute_funnel(
+        self,
+        stock_list: list[str],
+        steps: list[dict],
+        on_progress=None,
+        batch_size: int = 200,
+    ) -> tuple[list[str], int]:
+        """按步骤执行漏斗筛选。"""
+        if not stock_list:
+            return [], 0
+        current_pool = list(stock_list)
+        failed_count = 0
+        total_work = len(stock_list) * len(steps)
+        done_work = 0
+        if on_progress:
+            on_progress(0, total_work)
+
+        for step in steps:
+            next_pool: list[str] = []
+            step_formula = step["formula"]
+            step_period = step["period"]
+            for i in range(0, len(current_pool), batch_size):
+                batch = current_pool[i:i + batch_size]
+                results = self.executor.execute_batch(
+                    stock_list=batch,
+                    formula=step_formula,
+                    period=step_period,
+                    count=250,
+                )
+                for res in results:
+                    if res.get("success") and res.get("is_triggered"):
+                        next_pool.append(res["stock_code"])
+                    elif not res.get("success"):
+                        failed_count += 1
+                done_work += len(batch)
+                if on_progress:
+                    on_progress(min(done_work, total_work), total_work)
+            current_pool = next_pool
+            if not current_pool:
+                break
+        return current_pool, failed_count
+
     def select_stocks(self, formula: str, period: str = "1d", on_progress=None) -> dict:
         """执行选股并返回结果。"""
         self._initialize_tq()
@@ -22,29 +122,14 @@ class StrategyRunnerService:
         if not stock_list:
             raise RuntimeError("未获取到股票列表，请检查 TQ 连接")
 
+        steps = self._parse_execution_steps(formula, period)
         total_stocks = len(stock_list)
-        all_selected: list[str] = []
-        failed_count = 0
-        batch_size = 200  # 增加批量大小以充分利用并行的 TQ 接口
-
-        if on_progress:
-            on_progress(0, total_stocks)
-
-        for i in range(0, total_stocks, batch_size):
-            batch = stock_list[i : i + batch_size]
-            results = self.executor.execute_batch(
-                stock_list=batch,
-                formula=formula,
-                period=period,
-                count=250,
-            )
-            for res in results:
-                if res.get("success") and res.get("is_triggered"):
-                    all_selected.append(res["stock_code"])
-                elif not res.get("success"):
-                    failed_count += 1
-            if on_progress:
-                on_progress(min(i + batch_size, total_stocks), total_stocks)
+        all_selected, failed_count = self._execute_funnel(
+            stock_list,
+            steps,
+            on_progress=on_progress,
+            batch_size=200,
+        )
 
         selected_details = self._build_selected_details(all_selected) if all_selected else []
         return {
@@ -145,22 +230,8 @@ class StrategyRunnerService:
         self._initialize_tq()
 
         total = len(stock_list)
-        triggered: list[str] = []
-        failed_count = 0
-
-        for i in range(0, total, batch_size):
-            batch = stock_list[i : i + batch_size]
-            results = self.executor.execute_batch(
-                stock_list=batch,
-                formula=formula,
-                period=period,
-                count=250,
-            )
-            for res in results:
-                if res.get("success") and res.get("is_triggered"):
-                    triggered.append(res["stock_code"])
-                elif not res.get("success"):
-                    failed_count += 1
+        steps = self._parse_execution_steps(formula, period)
+        triggered, failed_count = self._execute_funnel(stock_list, steps, batch_size=batch_size)
 
         return {
             "total": total,

@@ -62,6 +62,8 @@ class TDXFormulaParser:
         )
         # 去除点号属性调用：MACD.DIF -> DIF, MACD.DEA -> DEA 等
         formula = re.sub(r'\b\w+\.([A-Z_][A-Z0-9_]*)\b', r'\1', formula)
+        if re.search(r'#[A-Za-z]+', formula):
+            raise ValueError("检测到 # 周期语法，当前执行器请改用 JSON 执行计划")
 
         # ---- Bug 2 修复：正确区分 := (赋值) 和 = (TDX输出/赋值，不是比较符) ----
         # 第一步：将 := 替换为临时占位符

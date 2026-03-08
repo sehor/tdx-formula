@@ -1,4 +1,5 @@
 import os
+import re
 import requests
 import httpx
 from openai import OpenAI
@@ -11,12 +12,46 @@ class FormulaGeneratorService:
 
 要求：
 1. 使用标准的通达信函数，如 `MA`, `EMA`, `CROSS`, `REF`, `LLV`, `HHV`, `COUNT`, `EVERY` 等。
-2. 可以定义中间变量（使用 `:=` 赋值），最后一行必须是输出结果（使用 `:` 赋值或直接表达式）。
-3. 输出结果必须是一个逻辑判断（True/False，或者 1/0），表示是否选中该股票。
-4. 只输出纯公式代码，不要包含 Markdown 标记，不要包含解释性文字。
-5. 不要使用画线函数（如 DRAWICON, DRAWTEXT），只要计算逻辑。"""
+2. 输出必须包含两个代码块，且只允许是以下顺序：
+   ```pascal
+   ...
+   ```
+   ```json
+   ...
+   ```
+3. pascal 代码用于用户阅读与复制：允许 :=、#WEEK/#MONTH 等通达信语法，可以有中间变量，最后一行是逻辑输出。
+4. json 代码用于本地执行：必须是数组，每项包含 period 和 formula；formula 必须是单行纯逻辑表达式，不能包含 := 和 #。
+5. json 数组中多周期必须按周期从大到小排序（如 1w 在 1d 前）。
+6. AND/OR 两侧都要加括号，如 (A) AND (B)。
+7. 不要使用画线函数（如 DRAWICON, DRAWTEXT），不要输出解释性文字。"""
 
-    def generate(self, strategy: str, provider: str, model: str) -> str:
+    def _extract_code_block(self, content: str, lang: str) -> str:
+        pattern = rf"```{lang}\s*(.*?)```"
+        matched = re.search(pattern, content, flags=re.IGNORECASE | re.DOTALL)
+        return matched.group(1).strip() if matched else ""
+
+    def _parse_generation_output(self, content: str) -> dict:
+        pascal_formula = self._extract_code_block(content, "pascal")
+        json_plan = self._extract_code_block(content, "json")
+        if not pascal_formula and not json_plan:
+            formula = content.replace("```python", "").replace("```", "").strip()
+            if not formula:
+                raise ValueError("模型返回为空，未生成公式")
+            return {
+                "display_formula": formula,
+                "execution_formula": formula,
+                "json_plan": "",
+            }
+        execution_formula = json_plan or pascal_formula
+        if not execution_formula:
+            raise ValueError("模型返回为空，未生成可执行公式")
+        return {
+            "display_formula": pascal_formula or execution_formula,
+            "execution_formula": execution_formula,
+            "json_plan": json_plan,
+        }
+
+    def generate(self, strategy: str, provider: str, model: str) -> dict:
         """调用 LLM 生成公式。"""
         # 如果是 deepseek 且有 key，使用 OpenAI SDK 访问
         api_key = os.environ.get('DEEPSEEK_API_KEY')
@@ -63,7 +98,4 @@ class FormulaGeneratorService:
             except Exception as ex:
                 raise RuntimeError(f"AI 接口调用失败: {ex}") from ex
 
-        formula = content.replace("```python", "").replace("```", "").strip()
-        if not formula:
-            raise ValueError("模型返回为空，未生成公式")
-        return formula
+        return self._parse_generation_output(content)
